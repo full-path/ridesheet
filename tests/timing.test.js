@@ -36,7 +36,7 @@ test("timing: each click logs one line, with no trip or user details", () => {
   t.run(`nkaddUiClaimMany(["T2"], "OCPT")`)
   const lines = t.logs.filter(line => line.startsWith("[timing]"))
   assert.deepStrictEqual(lines.map(line => line.match(/\] (.*?):/)[1]), ["Load board", "Accept trip", "Accept selected"])
-  for (const step of ["Check access", "Wait for lock", "Find trip", "Add row", "Delete old row", "Format new row", "Record activity", "Read Trips"]) {
+  for (const step of ["Check access", "Wait for lock", "Find trips", "Add rows", "Delete old rows", "Format new rows", "Record activity", "Save changes", "Read Trips"]) {
     assert.ok(lines[1].includes(step), step)
   }
   assert.doesNotMatch(lines.join(), /T1|T2|OCPT|ocpt|Ann|secret/)

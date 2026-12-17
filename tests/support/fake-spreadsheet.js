@@ -50,22 +50,25 @@ function makeRange(sheet, row, col, numRows, numCols) {
       return value.toLocaleString("en-US", {dateStyle: "short", timeStyle: "short"})
         .replace(/\/(\d\d),/, "/20$1").replace(/\s+(?=[AP]M)/, " ")
     },
-    getDataValidation: () => sheet.copies.some(([, to]) => to === row) ? {} : null,
+    getDataValidation: () => sheet.copies.some(([, to, count]) => row >= to && row < to + count) ? {} : null,
     getFormula: () => cell(row, col) === FORMULA ? "=..." : "",
     getFormulas: () => grid((r, c) => r === 1 ? (sheet.headerFormulas[c - 1] || "") : ""),
     setValue: value => { write(row, col, value); return range },
     setValues: rows => {
+      if (row > 1 && sheet.failAppend) throw new Error("simulated append failure")
+      if (row + numRows - 1 > sheet.getMaxRows()) throw new Error("The coordinates of the range are outside the dimensions of the sheet.")
+      sheet.writes++
       rows.forEach((values, i) => values.forEach((value, j) => write(row + i, col + j, value)))
       return range
     },
     setFontWeight: () => range,
     setNumberFormat: format => { sheet.numberFormats[col] = format; return range },
-    // One row only, which is all the app uses. Kept by row, unlike setNumberFormat.
-    getNumberFormats: () => [Array.from({length: numCols}, (_, j) => (sheet.rowFormats[row] || [])[col + j - 1] || "General")],
-    setNumberFormats: formats => { sheet.rowFormats[row] = formats[0].slice(); return range },
+    // Kept by row, unlike setNumberFormat.
+    getNumberFormats: () => grid((r, c) => (sheet.rowFormats[r] || [])[c - 1] || "General"),
+    setNumberFormats: formats => { formats.forEach((values, i) => { sheet.rowFormats[row + i] = values.slice() }); return range },
     copyTo: (target, type) => {
       if (sheet.failFormat) throw new Error("simulated format failure")
-      sheet.copies.push([row, target.getRow(), type])
+      sheet.copies.push([row, target.getRow(), target.getNumRows(), type])
     },
     clearDataValidations: () => range,
   }
@@ -80,9 +83,10 @@ function makeSheet(name, header, rows = [], {headerFormulas = []} = {}) {
     numberFormats: {},
     rowFormats: {},
     copies: [],
+    writes: 0,
     maxRows: rows.length + 1,
     failAppend: false,
-    failDelete: false,
+    failDelete: false,   // or a number: how many deletes work first
     failFormat: false,
     getName: () => name,
     getSheetId: () => name,
@@ -94,18 +98,16 @@ function makeSheet(name, header, rows = [], {headerFormulas = []} = {}) {
     getLastColumn() { return this.data[0].length },
     getMaxColumns() { return this.data[0].length },
     getMaxRows() { return Math.max(this.maxRows, this.data.length) },
-    insertRowAfter() { this.maxRows = this.getMaxRows() + 1 },
-    deleteRow(row) {
-      if (this.failDelete) throw new Error("simulated delete failure")
-      this.data.splice(row - 1, 1)
-      this.maxRows--
+    insertRowAfter() { this.insertRowsAfter(0, 1) },
+    insertRowsAfter(row, count) { this.maxRows = this.getMaxRows() + count },
+    deleteRow(row) { this.deleteRows(row, 1) },
+    deleteRows(row, count) {
+      if (this.failDelete === true || this.failDelete === 0) throw new Error("simulated delete failure")
+      if (this.failDelete) this.failDelete--
+      this.maxRows = this.getMaxRows() - count
+      this.data.splice(row - 1, count)
     },
     deleteColumns(from, count) { this.data.forEach(row => row.splice(from - 1, count)) },
-    appendRow(values) {
-      if (this.failAppend) throw new Error("simulated append failure")
-      this.data.splice(this.getLastRow(), 0, values.map(stored))
-      this.maxRows = Math.max(this.maxRows, this.data.length)
-    },
     getDataRange() { return makeRange(this, 1, 1, this.getLastRow(), this.getLastColumn()) },
     getRange(a, col, numRows = 1, numCols = 1) {
       if (typeof a !== "string") return makeRange(this, a, col, numRows, numCols)
@@ -145,7 +147,7 @@ function load({
 } = {}) {
   const toasts = []
   const errors = []
-  const control = {failActivity: false, locksReleased: 0}
+  const control = {failActivity: false, locksReleased: 0, events: []}
 
   const trips = makeSheet("Trips", tripHeaders, [
     ["T1", new Date(2026, 0, 5), "Ann (1)", "Offered", "OCPT", "", "", 0],
@@ -196,12 +198,12 @@ function load({
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
       getActive: () => spreadsheet,
-      flush() {},
+      flush() { control.events.push("flush") },
       CopyPasteType: {PASTE_DATA_VALIDATION: "PASTE_DATA_VALIDATION"},
       DeveloperMetadataLocationType: {SHEET: "SHEET", COLUMN: "COLUMN"},
     },
     LockService: {
-      getScriptLock: () => ({tryLock: () => lockFree, releaseLock() { control.locksReleased++ }}),
+      getScriptLock: () => ({tryLock: () => lockFree, releaseLock() { control.locksReleased++; control.events.push("release") }}),
     },
     PropertiesService: {
       getDocumentProperties: () => ({getProperty: () => null, getProperties: () => ({})}),

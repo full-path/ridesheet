@@ -91,7 +91,7 @@ test("edit trigger: setting Status to Claimed moves the trip", () => {
 })
 
 test("bulk claim: one refused trip doesn't stop the rest", () => {
-  const t = load(); const res = t.run(`nkaddRunForEach(["T1", "T2", "NOPE"], id => nkaddClaimTrip_(id, "OCPT"), "claimed")`)
+  const t = load(); const res = t.run(`nkaddClaimTrips_(["T1", "T2", "NOPE"], "OCPT")`)
   assert.strictEqual(res.ok, false); assert.match(res.message, /2 trips claimed; 1 trip could not be: NOPE/)
 })
 
@@ -100,7 +100,7 @@ test("new row: formats come from the configuration, dropdown rules from the row 
   t.run(`nkaddClaimTrip_("T1", "OCPT")`)
   const formats = Object.fromEntries(t.claimed.data[0].map((name, i) => [name, t.claimed.rowFormats[3][i]]))
   assert.deepStrictEqual([formats["Trip Date"], formats["Claim TS"], formats["Notes"]], ["M/d/yyyy", "M/d/yyyy h:mm am/pm", "General"])
-  assert.deepStrictEqual(t.claimed.copies, [[2, 3, "PASTE_DATA_VALIDATION"]])
+  assert.deepStrictEqual(t.claimed.copies, [[2, 3, 1, "PASTE_DATA_VALIDATION"]])
 })
 
 test("new row: the first one on an empty sheet is formatted by the core function", () => {

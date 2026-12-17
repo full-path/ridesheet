@@ -371,7 +371,7 @@ const localColumns = {
       },
     },
   },
-  // nkaddLogActivity() fills these in by name, so a new column needs a value there too.
+  // nkaddLogActivity_() fills these in by name, so a new column needs a value there too.
   [nkaddActivitySheetName]: {
     "When": {
       numberFormat: "M/d/yyyy h:mm am/pm",

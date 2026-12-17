@@ -26,16 +26,18 @@
  *
  * Every transition is also reachable programmatically — `nkaddClaimTrip_()`,
  * `nkaddDeclineTrip_()`, `nkaddReturnTrip_()`, and `nkaddReportResults_()` are
- * what the partner-agency dialog in `nkadd_partner_ui_local.js` calls.
+ * what the partner-agency dialog in `nkadd_partner_ui_local.js` calls, with
+ * `nkaddClaimTrips_()` and `nkaddDeclineTrips_()` for several trips at once.
+ * One trip is handled as a batch of one, so there is a single set of rules.
  *
- * Those four end in an underscore so `google.script.run` can't call them: the
+ * All of those end in an underscore so `google.script.run` can't call them: the
  * browser must go through the `nkaddUi*` functions, which check that the user
  * may act for the agency. Keep the underscore on any new function that changes
- * trips and takes only plain values.
+ * trips and takes only plain values; a test checks this.
  *
  * Every change to the trip sheets runs under the script lock (`nkaddWithLock`),
  * so two agencies can't claim the same trip at once and no move shifts rows
- * underneath another. Moves never fail silently: `nkaddMoveRow` throws on any
+ * underneath another. Moves never fail silently: `nkaddMoveTrips` reports every
  * failure and never leaves a trip on two sheets.
  *
  * Each action is recorded, with who took it, on the Trip Activity sheet
@@ -51,10 +53,13 @@ const nkaddBusyMessage = "Another update to the trip sheets is in progress. Plea
 /** @type {number} Longest decline reason or agency note accepted from the dialog, in characters. */
 const nkaddMaxTextLength = 500
 
+/** @type {string} Ends the message for an unexpected failure. */
+const nkaddRefreshAdvice = "Refresh to check where things stand now. If this keeps happening, let NKADD know."
+
 /**
- * Most trips one bulk action may cover. Trips are moved one at a time, which
- * took about 18 seconds each when timed in December 2026, and Apps Script stops
- * any run after 6 minutes.
+ * Most trips one bulk action may cover. Apps Script stops any run after 6
+ * minutes, and other agencies wait while a batch holds the lock. Raise this only
+ * after timing it ("Time the trip board" in the testing spreadsheet).
  * @type {number}
  */
 const nkaddMaxBulkTrips = 10
@@ -83,14 +88,13 @@ function nkaddHandleStatusEdit(range) {
   const ss = SpreadsheetApp.getActiveSpreadsheet()
   const sheet = range.getSheet()
   const sheetName = sheet.getName()
-  const tripRow = getFullRow(range)
-  const trip = getRangeValuesAsTable(tripRow, {includeFormulaValues: false})[0]
+  const trip = getRangeValuesAsTable(getFullRow(range), {includeFormulaValues: false})[0]
   const status = range.getValue()
   // A multi-column paste can fire this after a sibling trigger already moved
   // the row, leaving us pointed at a blank or shifted row.
   if (!isCompleteTrip(trip)) return
   const logEdit = (action, details) =>
-    nkaddLogActivity(action, trip["Trip ID"], trip["Agency"], nkaddViaSheet, details)
+    nkaddLogActivity_(action, [trip["Trip ID"]], trip["Agency"], nkaddViaSheet, details)
 
   if (sheetName === "Trips") {
     if (status === nkaddStatusClaimed) {
@@ -99,7 +103,7 @@ function nkaddHandleStatusEdit(range) {
         ss.toast(`Set an Agency before marking a trip "${nkaddStatusClaimed}".`, "Agency required", 8)
         return
       }
-      nkaddMoveToClaimed(tripRow, trip["Agency"])
+      nkaddExpectMoved(nkaddMoveToClaimed(sheet, [trip], trip["Agency"]))
       logEdit("Claimed")
       ss.toast(`Trip moved to "${nkaddClaimedSheetName}" for ${trip["Agency"]}.`, "Trip claimed", 5)
     } else if (status === nkaddStatusClosed) {
@@ -108,7 +112,7 @@ function nkaddHandleStatusEdit(range) {
         ss.toast(`Enter a Trip Result before marking a trip "${nkaddStatusClosed}".`, "Trip Result required", 8)
         return
       }
-      nkaddMoveToArchive(tripRow)
+      nkaddExpectMoved(nkaddMoveToArchive(sheet, [trip]))
       logEdit("Results reported", trip["Trip Result"])
       ss.toast("Trip moved to Trip Archive.", "Trip closed", 5)
     } else if (status === nkaddStatusOffered || status === nkaddStatusDeclined) {
@@ -116,7 +120,7 @@ function nkaddHandleStatusEdit(range) {
     }
   } else if (sheetName === nkaddClaimedSheetName) {
     if (status === nkaddStatusReturned) {
-      nkaddMoveToTrips(tripRow, trip["Agency"])
+      nkaddExpectMoved(nkaddMoveToTrips(sheet, [trip], trip["Agency"]))
       logEdit("Returned")
       ss.toast(`Trip returned to the Trips sheet as "${nkaddStatusNeedsAgency}".`, "Trip returned", 5)
     } else if (status === nkaddStatusClosed) {
@@ -125,7 +129,7 @@ function nkaddHandleStatusEdit(range) {
         ss.toast(`Enter a Trip Result before marking a trip "${nkaddStatusClosed}".`, "Trip Result required", 8)
         return
       }
-      nkaddMoveToArchive(tripRow)
+      nkaddExpectMoved(nkaddMoveToArchive(sheet, [trip]))
       logEdit("Results reported", trip["Trip Result"])
       ss.toast("Trip moved to Trip Archive.", "Trip closed", 5)
     }
@@ -143,12 +147,11 @@ function nkaddTripResultEditTrigger(range) {
     if (range.getSheet().getName() !== nkaddClaimedSheetName) return
     if (isBlankCell(range.getValue())) return
     nkaddWithLock(() => {
-      const tripRow = getFullRow(range)
       // See the note in nkaddHandleStatusEdit about multi-column pastes.
-      const trip = getRangeValuesAsTable(tripRow, {includeFormulaValues: false})[0]
+      const trip = getRangeValuesAsTable(getFullRow(range), {includeFormulaValues: false})[0]
       if (!isCompleteTrip(trip)) return
-      nkaddMoveToArchive(tripRow)
-      nkaddLogActivity("Results reported", trip["Trip ID"], trip["Agency"], nkaddViaSheet, trip["Trip Result"])
+      nkaddExpectMoved(nkaddMoveToArchive(range.getSheet(), [trip]))
+      nkaddLogActivity_("Results reported", [trip["Trip ID"]], trip["Agency"], nkaddViaSheet, trip["Trip Result"])
       SpreadsheetApp.getActiveSpreadsheet().toast(
         "Results recorded. Trip moved to Trip Archive.", "Trip closed", 5
       )
@@ -176,184 +179,290 @@ function nkaddReportTriggerError(e) {
 // ---------------------------------------------------------------------------
 
 /**
- * Moves a trip row from Trips to the Claimed Trips sheet, setting `Status` to
+ * Moves trips from Trips to the Claimed Trips sheet, setting `Status` to
  * `"Claimed"`, recording the claiming agency, and stamping `"Claim TS"`.
- * @param {GoogleAppsScript.Spreadsheet.Range} tripRow - Full-row range on Trips.
- * @param {string} agency - The agency claiming the trip.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The Trips sheet.
+ * @param {Object[]} trips - Row objects read from it under the current lock.
+ * @param {string} agency - The agency claiming the trips.
  * @param {string} [agencyNotes] - Optional note from the claiming agency.
+ * @returns {Map<string, Error|null>} See `nkaddMoveTrips()`.
  */
-function nkaddMoveToClaimed(tripRow, agency, agencyNotes) {
-  const destSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nkaddClaimedSheetName)
-  let extraFields = {
-    "Status": nkaddStatusClaimed,
-    "Agency": agency,
-    "Claim TS": new Date(),
-  }
-  if (agencyNotes) extraFields["Agency Notes"] = agencyNotes
-  nkaddMoveRow(tripRow, destSheet, extraFields)
+function nkaddMoveToClaimed(sheet, trips, agency, agencyNotes) {
+  const fields = {"Status": nkaddStatusClaimed, "Agency": agency, "Claim TS": new Date()}
+  if (agencyNotes) fields["Agency Notes"] = agencyNotes
+  return nkaddMoveTrips(sheet, trips, nkaddClaimedSheetName, () => fields)
 }
 
 /**
- * Moves a trip row from Claimed Trips back to the Trips sheet as
- * `"Needs Agency"`. The returning agency is appended to `"Declined By"` so it
- * is not offered the same trip again, and `Agency` / `Claim TS` are cleared.
- * @param {GoogleAppsScript.Spreadsheet.Range} tripRow - Full-row range on Claimed Trips.
- * @param {string} agency - The agency giving the trip back.
+ * Moves trips from Claimed Trips back to the Trips sheet as `"Needs Agency"`.
+ * The returning agency is appended to `"Declined By"` so it is not offered the
+ * same trip again, and `Agency` / `Claim TS` are cleared.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The Claimed Trips sheet.
+ * @param {Object[]} trips - Row objects read from it under the current lock.
+ * @param {string} agency - The agency giving the trips back.
+ * @returns {Map<string, Error|null>} See `nkaddMoveTrips()`.
  */
-function nkaddMoveToTrips(tripRow, agency) {
-  const trip = getRangeValuesAsTable(tripRow, {includeFormulaValues: false})[0]
-  const destSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Trips")
-  nkaddMoveRow(tripRow, destSheet, {
+function nkaddMoveToTrips(sheet, trips, agency) {
+  return nkaddMoveTrips(sheet, trips, "Trips", trip => ({
     "Status": nkaddStatusNeedsAgency,
     "Agency": null,
     "Claim TS": null,
     "Agency Notes": null,
     "Declined By": nkaddAddToDeclinedBy(trip["Declined By"], agency),
-  })
+  }))
 }
 
 /**
- * Moves a trip row to Trip Archive with `Status` set to `"Closed"` and an
+ * Moves trips to Trip Archive with `Status` set to `"Closed"` and an
  * `"Archive TS"` stamp. Works from either Trips or Claimed Trips; columns the
  * archive does not have (such as `"Claim TS"`) are dropped.
- * @param {GoogleAppsScript.Spreadsheet.Range} tripRow - Full-row range to archive.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet they are on.
+ * @param {Object[]} trips - Row objects read from it under the current lock.
  * @param {Object} [results] - Values to record as part of the move, such as
  *   `"Trip Result"`. Passing them here rather than writing them to the row
  *   first means a failed move can't leave a half-closed trip behind.
+ * @returns {Map<string, Error|null>} See `nkaddMoveTrips()`.
  */
-function nkaddMoveToArchive(tripRow, results = {}) {
-  const destSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Trip Archive")
-  nkaddMoveRow(tripRow, destSheet, {
-    ...results,
-    "Status": nkaddStatusClosed,
-    "Archive TS": new Date(),
-  })
+function nkaddMoveToArchive(sheet, trips, results = {}) {
+  return nkaddMoveTrips(sheet, trips, "Trip Archive", () =>
+    ({...results, "Status": nkaddStatusClosed, "Archive TS": new Date()}))
 }
 
 /**
- * Moves a trip row to another sheet. Unlike core `moveRow()`, every failure
- * throws, and the trip is never left on both sheets: the appended row is read
- * back to confirm it before the original is deleted, and removed again if that
- * delete fails. Callers must hold the script lock (`nkaddWithLock`) so no other
- * move can shift rows in between.
+ * Moves trips to another sheet in one batch: one write, one delete and one
+ * round of formatting, however many there are.
+ *
+ * A trip is never left on both sheets. The new rows are read back to confirm
+ * them before the originals are deleted, and if deleting fails, the new rows of
+ * any trips still on the source sheet are removed again. Callers must hold the
+ * script lock (`nkaddWithLock`) and must have read `trips` while holding it, so
+ * no other move can shift rows in between.
  *
  * `0` and `false` are copied as-is (core `createRow()` blanks them), and
  * formula-driven destination columns are left empty for their formulas to fill.
  * A trip whose ID is already on the destination sheet is refused, and so is one
- * with information for a configured column the destination sheet has lost.
- * @param {GoogleAppsScript.Spreadsheet.Range} sourceRow - Full-row range to move.
- * @param {GoogleAppsScript.Spreadsheet.Sheet} destSheet - The destination sheet.
- * @param {Object} extraFields - Field values to merge in before writing.
+ * with information for a configured column the destination sheet has lost. The
+ * other trips still move.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sourceSheet - Where the trips are.
+ * @param {Object[]} trips - Row objects, as read by `getRangeValuesAsTable()`.
+ * @param {string} destSheetName - The destination sheet.
+ * @param {function(Object): Object} getExtraFields - Given a trip, returns the
+ *   field values to merge in before writing.
+ * @returns {Map<string, Error|null>} For each Trip ID, why it wasn't moved, or
+ *   `null` if it was.
+ * @throws {Error} When the batch as a whole couldn't be written.
  */
-function nkaddMoveRow(sourceRow, destSheet, extraFields) {
-  if (!destSheet) throw new Error("The destination sheet for this move is missing.")
-  const sourceSheet = sourceRow.getSheet()
-  const trip = getRangeValuesAsTable(sourceRow, {includeFormulaValues: false})[0]
-  if (!trip || !trip["Trip ID"]) {
-    throw new Error(`No trip found at ${sourceSheet.getName()} row ${sourceRow.getRow()}.`)
+function nkaddMoveTrips(sourceSheet, trips, destSheetName, getExtraFields) {
+  const destSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(destSheetName)
+  if (!destSheet) throw new Error(`The "${destSheetName}" sheet is missing.`)
+  if (!trips.every(trip => trip && trip["Trip ID"])) {
+    throw new Error(`A trip on the ${sourceSheet.getName()} sheet has no Trip ID.`)
   }
-  const data = {...trip, ...extraFields}
-
   const headerNames = getSheetHeaderNames(destSheet, {forceRefresh: true})
-  const headerFormulas = cachedHeaderFormulas[destSheet.getName()]
+  const headerFormulas = cachedHeaderFormulas[destSheetName]
   const idColumn = headerNames ? headerNames.indexOf("Trip ID") + 1 : 0
-  if (!idColumn) throw new Error(`${destSheet.getName()} has no Trip ID column.`)
-  const destIds = nkaddTimeStep("Check for duplicates", () =>
-    destSheet.getRange(1, idColumn, destSheet.getLastRow(), 1).getValues().flat())
-  if (destIds.some(id => String(id) === String(trip["Trip ID"]))) {
-    throw nkaddUserError(
-      `Trip ${trip["Trip ID"]} is already on the ${destSheet.getName()} sheet, so it wasn't moved. ` +
-      "Ask NKADD to remove the duplicate."
+  if (!idColumn) throw new Error(`${destSheetName} has no Trip ID column.`)
+  const destIds = new Set(nkaddTimeStep("Check for duplicates", () =>
+    destSheet.getRange(1, idColumn, destSheet.getLastRow(), 1).getValues().flat().map(String)))
+  const missingColumns = Object.keys(getConfiguredColumns()[destSheetName] || {})
+    .filter(name => !headerNames.includes(name))
+
+  const outcomes = new Map()
+  const moves = []
+  trips.forEach(trip => {
+    const id = String(trip["Trip ID"])
+    const data = {...trip, ...getExtraFields(trip)}
+    const error = nkaddGetMoveProblem(id, data, destSheetName, destIds, missingColumns)
+    outcomes.set(id, error)
+    if (error) return
+    moves.push({id: id, trip: trip, values: headerNames.map((name, i) => {
+      const isFormulaColumn = !!headerFormulas[i] || name.toString()[0] === "|"
+      const value = data[name]
+      return isFormulaColumn || value === undefined || value === "" ? null : nkaddPlainText(value)
+    })})
+  })
+  if (!moves.length) return outcomes
+
+  const firstRow = nkaddTimeStep("Add rows", () => {
+    const position = nkaddAppendRows(destSheet, moves.map(move => move.values))
+    const added = destSheet.getRange(position, idColumn, moves.length, 1).getValues().flat().map(String)
+    if (added.join() !== moves.map(move => move.id).join()) {
+      throw new Error(
+        `Couldn't confirm trips ${moves.map(move => move.id).join(", ")} on ${destSheetName} ` +
+        `(from row ${position}, found "${added.join(", ")}"); the originals were left in place.`
+      )
+    }
+    return position
+  })
+
+  try {
+    nkaddTimeStep("Delete old rows", () => {
+      nkaddDeleteRows(sourceSheet, moves.map(move => move.trip._rowPosition))
+      SpreadsheetApp.flush()   // so a refusal shows up here, not after the undo below is out of reach
+    })
+  } catch(e) {
+    nkaddUndoUnfinishedMoves(sourceSheet, destSheet, moves, firstRow).forEach(id => outcomes.set(id, e))
+  }
+
+  // New rows don't always pick up formatting. The moves have already succeeded,
+  // so a formatting failure is logged rather than reported.
+  const movedCount = moves.filter(move => !outcomes.get(move.id)).length
+  if (movedCount) {
+    try {
+      nkaddTimeStep("Format new rows", () => nkaddFormatNewRows(destSheet, firstRow, movedCount))
+    } catch(e) { logError(e) }
+  }
+  return outcomes
+}
+
+/**
+ * Checks whether a trip can safely go to the destination sheet.
+ * @param {string} id - The Trip ID.
+ * @param {Object} data - The values that would be written, by column name.
+ * @param {string} destSheetName - The destination sheet.
+ * @param {Set<string>} destIds - The Trip IDs already there.
+ * @param {string[]} missingColumns - Configured columns the sheet has lost.
+ *   Columns it isn't meant to have are dropped on purpose and aren't listed.
+ * @returns {Error|null} Why it can't be moved, or `null` if it can.
+ */
+function nkaddGetMoveProblem(id, data, destSheetName, destIds, missingColumns) {
+  if (destIds.has(id)) {
+    return nkaddUserError(
+      `Trip ${id} is already on the ${destSheetName} sheet, so it wasn't moved. Ask NKADD to remove the duplicate.`
     )
   }
-  // Columns the destination isn't meant to have are dropped on purpose; one it
-  // should have but doesn't would lose the trip's information.
-  const lostColumns = Object.keys(getConfiguredColumns()[destSheet.getName()] || {}).filter(name =>
-    !headerNames.includes(name) && data[name] !== undefined && !isBlankCell(data[name]))
-  if (lostColumns.length) {
-    throw nkaddUserError(
-      `The ${destSheet.getName()} sheet is missing ${lostColumns.map(name => `"${name}"`).join(", ")}, ` +
+  const lost = missingColumns.filter(name => data[name] !== undefined && !isBlankCell(data[name]))
+  if (lost.length) {
+    return nkaddUserError(
+      `The ${destSheetName} sheet is missing ${lost.map(name => `"${name}"`).join(", ")}, ` +
       "so this trip wasn't moved, to avoid losing that information. " +
       'Ask NKADD to run "NKADD Coordination → Set up coordination sheets".'
     )
   }
-  const rowValues = headerNames.map((name, i) => {
-    const isFormulaColumn = !!headerFormulas[i] || name.toString()[0] === "|"
-    const value = data[name]
-    return isFormulaColumn || value === undefined || value === "" ? null : nkaddPlainText(value)
-  })
-
-  const [newRowPosition, appendedId] = nkaddTimeStep("Add row", () => {
-    destSheet.appendRow(rowValues)
-    const lastRow = destSheet.getLastRow()
-    return [lastRow, destSheet.getRange(lastRow, idColumn).getValue()]
-  })
-  if (String(appendedId) !== String(trip["Trip ID"])) {
-    throw new Error(
-      `Couldn't confirm trip ${trip["Trip ID"]} on ${destSheet.getName()} ` +
-      `(row ${newRowPosition} has "${appendedId}"); the original was left in place.`
-    )
-  }
-
-  try {
-    nkaddTimeStep("Delete old row", () => safelyDeleteRow(sourceSheet, trip))
-  } catch(e) {
-    try {
-      safelyDeleteRow(destSheet, {_rowPosition: newRowPosition})
-    } catch(rollbackError) {
-      logError(rollbackError)
-      console.error(`Trip ${trip["Trip ID"]} is now on both ${sourceSheet.getName()} and ${destSheet.getName()}.`)
-    }
-    throw e
-  }
-
-  // appendRow() doesn't carry formatting across. The move has already
-  // succeeded, so a formatting failure is logged rather than reported.
-  try {
-    nkaddTimeStep("Format new row", () => nkaddFormatNewRow(destSheet, newRowPosition))
-  } catch(e) { logError(e) }
+  return null
 }
 
 /**
- * Gives a newly added row its number formats and dropdown rules in a few calls.
+ * After a failed delete, removes the new rows of trips that are still on the
+ * source sheet, so no trip is left on both.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sourceSheet - Where the trips came from.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} destSheet - Where the new rows are.
+ * @param {{id: string}[]} moves - The trips, in the order their rows were added.
+ * @param {number} firstRow - The first new row.
+ * @returns {string[]} The IDs of the trips that did not move.
+ */
+function nkaddUndoUnfinishedMoves(sourceSheet, destSheet, moves, firstRow) {
+  let unfinished = moves
+  try {
+    const idColumn = getSheetHeaderNames(sourceSheet, {forceRefresh: true}).indexOf("Trip ID") + 1
+    const stillThere = new Set(
+      sourceSheet.getRange(1, idColumn, sourceSheet.getLastRow(), 1).getValues().flat().map(String))
+    unfinished = moves.filter(move => stillThere.has(move.id))
+    nkaddDeleteRows(destSheet, unfinished.map(move => firstRow + moves.indexOf(move)))
+    SpreadsheetApp.flush()
+  } catch(e) {
+    logError(e)
+    console.error(`These trips may now be on both ${sourceSheet.getName()} and ${destSheet.getName()}: ` +
+      unfinished.map(move => move.id).join(", "))
+  }
+  return unfinished.map(move => move.id)
+}
+
+/**
+ * Throws the error from a move of a single trip, if there was one.
+ * @param {Map<string, Error|null>} outcomes - What the move returned.
+ */
+function nkaddExpectMoved(outcomes) {
+  outcomes.forEach(error => { if (error) throw error })
+}
+
+/**
+ * Writes rows below the last one, all in one call.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet to add to.
+ * @param {Array[]} rows - One array of values per row, across the whole sheet.
+ * @returns {number} The position of the first new row.
+ */
+function nkaddAppendRows(sheet, rows) {
+  const firstRow = sheet.getLastRow() + 1
+  const shortfall = firstRow + rows.length - 1 - sheet.getMaxRows()
+  if (shortfall > 0) sheet.insertRowsAfter(sheet.getMaxRows(), shortfall)
+  const range = sheet.getRange(firstRow, 1, rows.length, rows[0].length)
+  // A strict dropdown rule makes setValues() refuse the whole batch over one old
+  // value. nkaddFormatNewRows() puts the rules back.
+  range.clearDataValidations()
+  range.setValues(rows)
+  return firstRow
+}
+
+/**
+ * Deletes rows from the bottom up, so the ones still to go don't shift.
+ * Neighboring rows go in one call. Like core `safelyDeleteRow()`, this keeps a
+ * spare row at the end, because Sheets won't delete the last one.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet to delete from.
+ * @param {number[]} rowPositions - The rows to delete, in any order.
+ */
+function nkaddDeleteRows(sheet, rowPositions) {
+  if (!rowPositions.length) return
+  const lastRow = sheet.getLastRow()
+  if (sheet.getMaxRows() === lastRow) sheet.insertRowAfter(lastRow)
+  const blocks = []
+  ;[...rowPositions].sort((a, b) => b - a).forEach(position => {
+    const block = blocks[blocks.length - 1]
+    if (block && block.start === position + 1) {
+      block.start = position
+      block.count++
+    } else {
+      blocks.push({start: position, count: 1})
+    }
+  })
+  blocks.forEach(block => sheet.deleteRows(block.start, block.count))
+}
+
+/**
+ * Gives newly added rows their number formats and dropdown rules in a few calls.
  * Core `applySheetFormatsAndValidation()` goes column by column, which took
  * about 8 seconds per trip.
  *
  * Number formats come from the column configuration. Dropdown rules are copied
- * from the row above, without its colors or other styling, so this leaves the
- * first row below the headers to the core function.
- * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet with the new row.
- * @param {number} rowPosition - The new row.
+ * from the row above, without its colors or other styling, so the first rows
+ * below the headers are left to the core function.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet with the new rows.
+ * @param {number} firstRow - The first new row.
+ * @param {number} count - How many there are. They must be the sheet's last rows.
  */
-function nkaddFormatNewRow(sheet, rowPosition) {
-  if (rowPosition <= 2) {
-    applySheetFormatsAndValidation(sheet, rowPosition)
+function nkaddFormatNewRows(sheet, firstRow, count) {
+  if (firstRow <= 2) {
+    applySheetFormatsAndValidation(sheet, firstRow)
     return
   }
   const columns = getConfiguredColumns()[sheet.getName()] || {}
   const headerNames = getSheetHeaderNames(sheet)
-  const row = sheet.getRange(rowPosition, 1, 1, headerNames.length)
-  const currentFormats = row.getNumberFormats()[0]
-  row.setFontWeight("normal")
-  row.setNumberFormats([headerNames.map((name, i) => (columns[name] || {}).numberFormat || currentFormats[i])])
-  sheet.getRange(rowPosition - 1, 1, 1, headerNames.length)
-    .copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false)
+  const rows = sheet.getRange(firstRow, 1, count, headerNames.length)
+  const formats = rows.getNumberFormats().map(current =>
+    headerNames.map((name, i) => (columns[name] || {}).numberFormat || current[i]))
+  rows.setFontWeight("normal")
+  rows.setNumberFormats(formats)
+  sheet.getRange(firstRow - 1, 1, 1, headerNames.length)
+    .copyTo(rows, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false)
 }
 
 /**
  * Writes field values to a trip's row by column name. Unlike
- * `setValuesByHeaderNames()`, a failure throws instead of being swallowed.
- * @param {GoogleAppsScript.Spreadsheet.Range} tripRow - Full-row range of the trip.
+ * `setValuesByHeaderNames()`, a failure throws instead of being swallowed, and
+ * nothing is written unless every column exists.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet the trip is on.
+ * @param {number} rowPosition - The trip's row.
  * @param {Object} fields - Values keyed by column name; `null` clears the cell.
  */
-function nkaddSetTripFields(tripRow, fields) {
+function nkaddSetTripFields(sheet, rowPosition, fields) {
   nkaddTimeStep("Update trip", () => {
-    const sheet = tripRow.getSheet()
-    const headerNames = getSheetHeaderNames(sheet, {forceRefresh: true}) || []
-    Object.keys(fields).forEach(name => {
-      const column = headerNames.indexOf(name) + 1
-      if (!column) throw new Error(`${sheet.getName()} has no "${name}" column.`)
-      sheet.getRange(tripRow.getRow(), column).setValue(fields[name] === null ? "" : nkaddPlainText(fields[name]))
+    const headerNames = getSheetHeaderNames(sheet) || []
+    const names = Object.keys(fields)
+    const missing = names.find(name => !headerNames.includes(name))
+    if (missing) throw new Error(`${sheet.getName()} has no "${missing}" column.`)
+    names.forEach(name => {
+      sheet.getRange(rowPosition, headerNames.indexOf(name) + 1)
+        .setValue(fields[name] === null ? "" : nkaddPlainText(fields[name]))
     })
   })
 }
@@ -371,19 +480,35 @@ function nkaddSetTripFields(tripRow, fields) {
  * @returns {{ok: boolean, message: string}} Result suitable for display in the dialog.
  */
 function nkaddClaimTrip_(tripId, agency, agencyNotes) {
-  return nkaddRunTripAction("claiming that trip", tripId, agency, () => {
-    const notes = nkaddCheckText("note", agencyNotes)
-    const found = nkaddFindTrip("Trips", tripId)
-    if (!found) {
-      return {ok: false, message: "That trip is no longer on the Trips sheet. Another agency may have claimed it."}
-    }
-    if (!nkaddIsOfferedTo(found.trip, agency) && !nkaddIsOpenTo(found.trip, agency)) {
-      return {ok: false, message: "That trip is no longer available to you. Refresh to see the latest trips."}
-    }
-    nkaddMoveToClaimed(found.tripRow, agency, notes)
-    nkaddLogActivity("Claimed", tripId, agency, nkaddViaBoard, notes)
-    return {ok: true, message: `Claimed. The trip is now on the ${nkaddClaimedSheetName} sheet.`}
-  })
+  return nkaddRunTripAction("claiming that trip", [tripId], agency, () =>
+    nkaddClaimFound_([tripId], agency, nkaddCheckText("note", agencyNotes)).get(tripId))
+}
+
+/**
+ * Claims several trips in one batch. A trip that can't be claimed, say because
+ * another agency got it first, doesn't stop the rest.
+ * @param {string[]} tripIds - The trips to claim.
+ * @param {string} agency - The claiming agency.
+ * @returns {{ok: boolean, message: string}} `ok` only if every trip was claimed.
+ */
+function nkaddClaimTrips_(tripIds, agency) {
+  return nkaddRunBulkAction("claiming those trips", tripIds, agency, "claimed", ids =>
+    nkaddClaimFound_(ids, agency, ""))
+}
+
+/**
+ * The work of claiming, run while holding the script lock.
+ * @param {string[]} tripIds - The trips to claim.
+ * @param {string} agency - The claiming agency.
+ * @param {string} notes - Note from the agency, already checked.
+ * @returns {Map<string, {ok: boolean, message: string}>} The outcome of each trip.
+ */
+function nkaddClaimFound_(tripIds, agency, notes) {
+  return nkaddActOnTrips("Trips", tripIds, trip => nkaddGetOfferProblem(trip, agency), (sheet, trips) => {
+    const outcomes = nkaddMoveToClaimed(sheet, trips, agency, notes)
+    nkaddLogActivity_("Claimed", nkaddGetMovedIds(outcomes), agency, nkaddViaBoard, notes)
+    return outcomes
+  }, `Claimed. The trip is now on the ${nkaddClaimedSheetName} sheet.`)
 }
 
 /**
@@ -399,29 +524,45 @@ function nkaddClaimTrip_(tripId, agency, agencyNotes) {
  * @returns {{ok: boolean, message: string}} Result suitable for display in the dialog.
  */
 function nkaddDeclineTrip_(tripId, agency, reason) {
-  return nkaddRunTripAction("declining that trip", tripId, agency, () => {
-    const reasonText = nkaddCheckText("reason", reason)
-    const found = nkaddFindTrip("Trips", tripId)
-    if (!found) {
-      return {ok: false, message: "That trip is no longer on the Trips sheet. Another agency may have claimed it."}
-    }
-    const trip = found.trip
-    if (!nkaddIsOfferedTo(trip, agency) && !nkaddIsOpenTo(trip, agency)) {
-      return {ok: false, message: "That trip is no longer available to you. Refresh to see the latest trips."}
-    }
-    const keepsStatus = trip["Status"] === nkaddStatusNeedsAgency
-    let valuesToChange = {
-      "Status": keepsStatus ? nkaddStatusNeedsAgency : nkaddStatusDeclined,
-      "Agency": null,
-      "Declined By": nkaddAddToDeclinedBy(trip["Declined By"], agency),
-    }
-    if (reasonText) {
-      valuesToChange["Notes"] = [trip["Notes"], `${agency} declined: ${reasonText}`].filter(Boolean).join(" | ")
-    }
-    nkaddSetTripFields(found.tripRow, valuesToChange)
-    nkaddLogActivity("Declined", tripId, agency, nkaddViaBoard, reasonText)
-    return {ok: true, message: "Declined. NKADD can now offer this trip to another agency."}
-  })
+  return nkaddRunTripAction("declining that trip", [tripId], agency, () =>
+    nkaddDeclineFound_([tripId], agency, nkaddCheckText("reason", reason)).get(tripId))
+}
+
+/**
+ * Declines several trips in one batch, like `nkaddDeclineTrip_()` for each.
+ * @param {string[]} tripIds - The trips being declined.
+ * @param {string} agency - The declining agency.
+ * @param {string} [reason] - Optional reason, appended to each trip's Notes.
+ * @returns {{ok: boolean, message: string}} `ok` only if every trip was declined.
+ */
+function nkaddDeclineTrips_(tripIds, agency, reason) {
+  return nkaddRunBulkAction("declining those trips", tripIds, agency, "declined", ids =>
+    nkaddDeclineFound_(ids, agency, nkaddCheckText("reason", reason)))
+}
+
+/**
+ * The work of declining, run while holding the script lock.
+ * @param {string[]} tripIds - The trips being declined.
+ * @param {string} agency - The declining agency.
+ * @param {string} reason - Why, already checked; may be blank.
+ * @returns {Map<string, {ok: boolean, message: string}>} The outcome of each trip.
+ */
+function nkaddDeclineFound_(tripIds, agency, reason) {
+  return nkaddActOnTrips("Trips", tripIds, trip => nkaddGetOfferProblem(trip, agency), (sheet, trips) => {
+    trips.forEach(trip => {
+      const keepsStatus = trip["Status"] === nkaddStatusNeedsAgency
+      const fields = {
+        "Status": keepsStatus ? nkaddStatusNeedsAgency : nkaddStatusDeclined,
+        "Agency": null,
+        "Declined By": nkaddAddToDeclinedBy(trip["Declined By"], agency),
+      }
+      if (reason) fields["Notes"] = [trip["Notes"], `${agency} declined: ${reason}`].filter(Boolean).join(" | ")
+      nkaddSetTripFields(sheet, trip._rowPosition, fields)
+    })
+    const outcomes = new Map(trips.map(trip => [String(trip["Trip ID"]), null]))
+    nkaddLogActivity_("Declined", [...outcomes.keys()], agency, nkaddViaBoard, reason)
+    return outcomes
+  }, "Declined. NKADD can now offer this trip to another agency.")
 }
 
 /**
@@ -432,18 +573,12 @@ function nkaddDeclineTrip_(tripId, agency, reason) {
  * @returns {{ok: boolean, message: string}} Result suitable for display in the dialog.
  */
 function nkaddReturnTrip_(tripId, agency) {
-  return nkaddRunTripAction("returning that trip", tripId, agency, () => {
-    const found = nkaddFindTrip(nkaddClaimedSheetName, tripId)
-    if (!found) {
-      return {ok: false, message: `That trip is no longer on the ${nkaddClaimedSheetName} sheet.`}
-    }
-    if (found.trip["Agency"] !== agency) {
-      return {ok: false, message: "That trip is held by another agency. Refresh to see the latest trips."}
-    }
-    nkaddMoveToTrips(found.tripRow, agency)
-    nkaddLogActivity("Returned", tripId, agency, nkaddViaBoard)
-    return {ok: true, message: "Returned. NKADD will offer this trip to another agency."}
-  })
+  return nkaddRunTripAction("returning that trip", [tripId], agency, () =>
+    nkaddActOnTrips(nkaddClaimedSheetName, [tripId], trip => nkaddGetHolderProblem(trip, agency), (sheet, trips) => {
+      const outcomes = nkaddMoveToTrips(sheet, trips, agency)
+      nkaddLogActivity_("Returned", nkaddGetMovedIds(outcomes), agency, nkaddViaBoard)
+      return outcomes
+    }, "Returned. NKADD will offer this trip to another agency.").get(tripId))
 }
 
 /**
@@ -459,7 +594,7 @@ function nkaddReportResults_(tripId, agency, results) {
   if (!results || !results["Trip Result"]) {
     return {ok: false, message: "Choose a trip result first."}
   }
-  return nkaddRunTripAction("recording those results", tripId, agency, () => {
+  return nkaddRunTripAction("recording those results", [tripId], agency, () => {
     if (!nkaddGetTripResults().includes(results["Trip Result"])) {
       return {
         ok: false,
@@ -467,16 +602,11 @@ function nkaddReportResults_(tripId, agency, results) {
           "Refresh and choose another, or ask NKADD to add it.",
       }
     }
-    const found = nkaddFindTrip(nkaddClaimedSheetName, tripId)
-    if (!found) {
-      return {ok: false, message: `That trip is no longer on the ${nkaddClaimedSheetName} sheet.`}
-    }
-    if (found.trip["Agency"] !== agency) {
-      return {ok: false, message: "That trip is held by another agency. Refresh to see the latest trips."}
-    }
-    nkaddMoveToArchive(found.tripRow, results)
-    nkaddLogActivity("Results reported", tripId, agency, nkaddViaBoard, results["Trip Result"])
-    return {ok: true, message: "Results recorded. The trip moved to Trip Archive."}
+    return nkaddActOnTrips(nkaddClaimedSheetName, [tripId], trip => nkaddGetHolderProblem(trip, agency), (sheet, trips) => {
+      const outcomes = nkaddMoveToArchive(sheet, trips, results)
+      nkaddLogActivity_("Results reported", nkaddGetMovedIds(outcomes), agency, nkaddViaBoard, results["Trip Result"])
+      return outcomes
+    }, "Results recorded. The trip moved to Trip Archive.").get(tripId)
   })
 }
 
@@ -530,9 +660,9 @@ function nkaddOfferSelectedTrips() {
         return
       }
       trips.forEach(trip => {
-        nkaddSetTripFields(sheet.getRange(trip._rowPosition, 1), {"Status": nkaddStatusOffered, "Agency": agency})
-        nkaddLogActivity("Offered", trip["Trip ID"], agency, nkaddViaMenu)
+        nkaddSetTripFields(sheet, trip._rowPosition, {"Status": nkaddStatusOffered, "Agency": agency})
       })
+      nkaddLogActivity_("Offered", trips.map(trip => trip["Trip ID"]), agency, nkaddViaMenu)
       ss.toast(`${pluralize(trips.length, "trip")} offered to ${agency}.`, "Trips offered", 5)
     })
   } catch(e) {
@@ -565,7 +695,11 @@ function nkaddWithLock(action) {
     throw error
   }
   try {
-    return action()
+    const result = action()
+    // Google holds writes back. Without this, the next person to get the lock
+    // could still read the old values.
+    nkaddTimeStep("Save changes", () => SpreadsheetApp.flush())
+    return result
   } finally {
     lock.releaseLock()
   }
@@ -577,14 +711,14 @@ function nkaddWithLock(action) {
  * The message doesn't promise nothing changed, because a failure partway
  * through a move can't always be undone; it asks the agency to refresh.
  * @param {string} description - What was being attempted, e.g. "claiming that trip".
- * @param {string} tripId - The trip being acted on; checked before `action` runs.
+ * @param {string[]} tripIds - The trips being acted on; checked before `action` runs.
  * @param {string} agency - The acting agency; must be on the Agencies lookup.
  * @param {function(): {ok: boolean, message: string}} action - The work to do.
  * @returns {{ok: boolean, message: string}}
  */
-function nkaddRunTripAction(description, tripId, agency, action) {
+function nkaddRunTripAction(description, tripIds, agency, action) {
   try {
-    if (!nkaddIsTripId(tripId)) throw nkaddUserError("That isn't a valid trip. Refresh and try again.")
+    if (!tripIds.every(nkaddIsTripId)) throw nkaddUserError("That isn't a valid trip. Refresh and try again.")
     if (!nkaddGetAgencies().includes(agency)) {
       throw nkaddUserError("That agency isn't on the Agencies list, so nothing was changed.")
     }
@@ -595,8 +729,7 @@ function nkaddRunTripAction(description, tripId, agency, action) {
     if (e.userMessage) return {ok: false, message: e.userMessage}
     return {
       ok: false,
-      message: `Something went wrong ${description}. Refresh to check where the trip is now. ` +
-        "If this keeps happening, let NKADD know.",
+      message: `Something went wrong ${description}. ${nkaddRefreshAdvice}`,
     }
   }
 }
@@ -653,32 +786,123 @@ function nkaddPlainText(value) {
 }
 
 /**
- * Finds a trip on a sheet by its `"Trip ID"`.
- * @param {string} sheetName - The sheet to search.
- * @param {string} tripId - The Trip ID to look for.
- * @returns {{tripRow: GoogleAppsScript.Spreadsheet.Range, trip: Object}|null}
- *   The trip's full-row range and its row object, or `null` if it isn't there.
- * @throws {Error} When the sheet is missing or can't be read, or when more than
- *   one row has this ID, since there's no telling which one was meant.
+ * Runs an action on several trips, or on a batch of one, and describes what
+ * happened to each. Call it while holding the script lock.
+ * @param {string} sheetName - The sheet the trips should be on.
+ * @param {string[]} tripIds - The trips to act on.
+ * @param {function(Object): string} getProblem - Given a trip, returns why the
+ *   action isn't allowed, or `""` if it is.
+ * @param {function(GoogleAppsScript.Spreadsheet.Sheet, Object[]): Map<string, Error|null>} act -
+ *   Does the work for the trips that passed, and returns each one's error or `null`.
+ * @param {string} successMessage - The message for each trip that worked.
+ * @returns {Map<string, {ok: boolean, message: string}>} The outcome of each trip.
+ * @throws {Error} When the sheet is missing or can't be read, or `act` throws.
  */
-function nkaddFindTrip(sheetName, tripId) {
+function nkaddActOnTrips(sheetName, tripIds, getProblem, act, successMessage) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName)
   if (!sheet) throw new Error(`The "${sheetName}" sheet is missing.`)
-  if (!tripId) return null
-  const trips = nkaddTimeStep("Find trip", () =>
+  const rows = nkaddTimeStep("Find trips", () =>
     getRangeValuesAsTable(sheet.getDataRange(), {includeFormulaValues: false}))
-  if (!trips) throw new Error(`Couldn't read the "${sheetName}" sheet.`)
-  const matches = trips.filter(row => String(row["Trip ID"]) === tripId)
-  if (!matches.length) return null
-  if (matches.length > 1) {
-    throw nkaddUserError(
-      `${matches.length} rows on the ${sheetName} sheet share the Trip ID ${tripId} ` +
-      `(rows ${matches.map(row => row._rowPosition).join(", ")}), so nothing was changed. ` +
-      "Ask NKADD to fix the duplicates."
-    )
+  if (!rows) throw new Error(`Couldn't read the "${sheetName}" sheet.`)
+
+  const outcomes = new Map()
+  const refuse = (id, message) => outcomes.set(id, {ok: false, message: message})
+  const trips = []
+  tripIds.forEach(id => {
+    const matches = rows.filter(row => String(row["Trip ID"]) === id)
+    if (matches.length > 1) {
+      // There's no telling which row was meant.
+      const positions = matches.map(row => row._rowPosition).join(", ")
+      console.error(`Trip ID ${id} is on ${sheetName} rows ${positions}.`)
+      refuse(id, `${matches.length} rows on the ${sheetName} sheet share the Trip ID ${id} (rows ${positions}), ` +
+        "so nothing was changed. Ask NKADD to fix the duplicates.")
+    } else if (!matches.length) {
+      refuse(id, `That trip is no longer on the ${sheetName} sheet.` +
+        (sheetName === "Trips" ? " Another agency may have claimed it." : ""))
+    } else {
+      const problem = getProblem(matches[0])
+      if (problem) refuse(id, problem)
+      else trips.push(matches[0])
+    }
+  })
+  if (!trips.length) return outcomes
+
+  act(sheet, trips).forEach((error, id) => {
+    if (!error) {
+      outcomes.set(id, {ok: true, message: successMessage})
+    } else {
+      logError(error)
+      refuse(id, error.userMessage || `Something went wrong with that trip. ${nkaddRefreshAdvice}`)
+    }
+  })
+  return outcomes
+}
+
+/**
+ * Runs an action on a list of trips from the dialog and sums up the results in
+ * one message. The whole list is refused if any ID is invalid or there are more
+ * than `nkaddMaxBulkTrips`.
+ * @param {string} description - What was being attempted, e.g. "claiming those trips".
+ * @param {string[]} tripIds - Trip IDs to act on. Repeats are ignored.
+ * @param {string} agency - The acting agency.
+ * @param {string} verb - Past-tense verb for the summary ("claimed", "declined").
+ * @param {function(string[]): Map<string, {ok: boolean, message: string}>} action -
+ *   The work to do while holding the lock.
+ * @returns {{ok: boolean, message: string}} `ok` only if every trip succeeded.
+ */
+function nkaddRunBulkAction(description, tripIds, agency, verb, action) {
+  const ids = Array.isArray(tripIds) ? [...new Set(tripIds)] : []
+  if (!ids.length) return {ok: false, message: "No trips were selected."}
+  if (!ids.every(nkaddIsTripId)) {
+    return {ok: false, message: "That selection isn't valid, so nothing was changed. Refresh and try again."}
   }
-  const trip = matches[0]
-  return {tripRow: getFullRow(sheet.getRange(trip._rowPosition, 1)), trip: trip}
+  if (ids.length > nkaddMaxBulkTrips) {
+    return {
+      ok: false,
+      message: `${ids.length} trips is too many at once, so nothing was changed. Select up to ${nkaddMaxBulkTrips}.`,
+    }
+  }
+  return nkaddRunTripAction(description, ids, agency, () => {
+    const outcomes = action(ids)
+    const failed = ids.filter(id => !outcomes.get(id).ok)
+    const count = n => `${n} trip${n === 1 ? "" : "s"}`
+    const summary = `${count(ids.length - failed.length)} ${verb}`
+    if (!failed.length) return {ok: true, message: `${summary}.`}
+    return {
+      ok: false,
+      message: `${summary}; ${count(failed.length)} could not be: ${failed.join(", ")}. ${outcomes.get(failed[0]).message}`,
+    }
+  })
+}
+
+/**
+ * The IDs of the trips a move succeeded for.
+ * @param {Map<string, Error|null>} outcomes - What the move returned.
+ * @returns {string[]}
+ */
+function nkaddGetMovedIds(outcomes) {
+  return [...outcomes.keys()].filter(id => !outcomes.get(id))
+}
+
+/**
+ * Explains why an agency can't claim or decline a trip.
+ * @param {Object} trip - A trip row object from the Trips sheet.
+ * @param {string} agency - The agency.
+ * @returns {string} The reason, or `""` if it can.
+ */
+function nkaddGetOfferProblem(trip, agency) {
+  return nkaddIsOfferedTo(trip, agency) || nkaddIsOpenTo(trip, agency) ? ""
+    : "That trip is no longer available to you. Refresh to see the latest trips."
+}
+
+/**
+ * Explains why an agency can't return or report on a claimed trip.
+ * @param {Object} trip - A trip row object from the Claimed Trips sheet.
+ * @param {string} agency - The agency.
+ * @returns {string} The reason, or `""` if it can.
+ */
+function nkaddGetHolderProblem(trip, agency) {
+  return trip["Agency"] === agency ? "" : "That trip is held by another agency. Refresh to see the latest trips."
 }
 
 /**

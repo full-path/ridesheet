@@ -137,11 +137,24 @@ function nkaddIntegrationChecks_() {
 
     check("Bulk claim: one bad trip doesn't stop the others", () => {
       const fields = {"Status": nkaddStatusOffered, "Agency": agency}
+      // The second isn't selected, so the rows to delete aren't all together.
+      const [first, unselected, third, fourth] = [1, 2, 3, 4].map(() => nkaddAddTestTrip_("Trips", fields))
+      const result = nkaddClaimTrips_([first, `${nkaddTestIdPrefix}missing`, third, fourth], agency)
+      nkaddExpect_(!result.ok && result.message.startsWith("3 trips claimed"), result.message)
+      ;[first, third, fourth].forEach(id => nkaddExpectOnlyOn_(id, claimed))
+      nkaddExpectOnlyOn_(unselected, "Trips")
+      nkaddExpectText_(fourth, nkaddActivitySheetName, "Action", "Claimed")
+      nkaddExpect_(nkaddTestCell_(fourth, claimed, "Status").getDataValidation(), "Status has no dropdown.")
+    })
+
+    check("Bulk decline: every trip is updated", () => {
+      const fields = {"Status": nkaddStatusOffered, "Agency": agency}
       const tripIds = [nkaddAddTestTrip_("Trips", fields), nkaddAddTestTrip_("Trips", fields)]
-      const result = nkaddRunForEach([tripIds[0], `${nkaddTestIdPrefix}missing`, tripIds[1]],
-        id => nkaddClaimTrip_(id, agency), "claimed")
-      nkaddExpect_(!result.ok && result.message.startsWith("2 trips claimed"), result.message)
-      tripIds.forEach(id => nkaddExpectOnlyOn_(id, claimed))
+      nkaddExpectOk_(nkaddDeclineTrips_(tripIds, agency, "full"))
+      tripIds.forEach(id => {
+        nkaddExpectText_(id, "Trips", "Status", nkaddStatusDeclined)
+        nkaddExpectText_(id, "Trips", "Notes", `${agency} declined: full`)
+      })
     })
 
     check("A Trip ID used twice is refused", () => {
@@ -358,7 +371,9 @@ function nkaddTimingReport_() {
     {name: "Report one result", times: 2, trips: 1, sheet: nkaddClaimedSheetName, fields: held,
       act: ids => nkaddReportResults_(ids[0], agency, {"Trip Result": result})},
     {name: "Accept 5 selected", times: 1, trips: 5, sheet: "Trips", fields: offered,
-      act: ids => nkaddRunForEach(ids, id => nkaddClaimTrip_(id, agency), "claimed")},
+      act: ids => nkaddClaimTrips_(ids, agency)},
+    {name: "Accept 10 selected", times: 1, trips: 10, sheet: "Trips", fields: offered,
+      act: ids => nkaddClaimTrips_(ids, agency)},
   ]
   const ss = SpreadsheetApp.getActiveSpreadsheet()
   const lines = ["Rows: " + nkaddTestSheetNames_().concat("Runs")

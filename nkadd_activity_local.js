@@ -43,23 +43,23 @@ function nkaddGetActiveEmail() {
 }
 
 /**
- * Adds a row to Trip Activity. Call it after the trip has changed, while still
+ * Adds a row to Trip Activity for each trip. Call it after the trip has changed, while still
  * holding the script lock, so rows are in the order things happened. A failure
  * here is logged rather than thrown, because the trip has already changed.
  * @param {string} action - What happened, e.g. `"Claimed"`.
- * @param {string} tripId - The trip it happened to.
+ * @param {string[]} tripIds - The trips it happened to. None means nothing to record.
  * @param {string} agency - The agency involved.
  * @param {string} how - One of `nkaddViaBoard`, `nkaddViaMenu`, `nkaddViaSheet`.
  * @param {string} [details] - Anything else worth keeping, e.g. a decline reason.
  */
-function nkaddLogActivity(action, tripId, agency, how, details = "") {
+function nkaddLogActivity_(action, tripIds, agency, how, details = "") {
+  if (!tripIds.length) return
   nkaddTimeStep("Record activity", () => {
     try {
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nkaddActivitySheetName) ||
         nkaddRestoreActivitySheet()
       const entry = {
         "When": new Date(),
-        "Trip ID": tripId,
         "Action": action,
         "Agency": agency,
         "User": nkaddGetActiveEmail() || (how === nkaddViaSheet ? nkaddUnknownEditor : "Unknown"),
@@ -67,13 +67,16 @@ function nkaddLogActivity(action, tripId, agency, how, details = "") {
         "Details": details,
       }
       const headerNames = getSheetHeaderNames(sheet)
-      const missing = Object.keys(entry).filter(name => !headerNames.includes(name))
+      const missing = ["Trip ID", ...Object.keys(entry)].filter(name => !headerNames.includes(name))
       if (missing.length) {
-        console.error(`${nkaddActivitySheetName} is missing ${missing.join(", ")}. Entry: ${JSON.stringify(entry)}`)
+        console.error(`${nkaddActivitySheetName} is missing ${missing.join(", ")}. Entry: ${JSON.stringify({tripIds, ...entry})}`)
       }
-      sheet.appendRow(headerNames.map(name => nkaddPlainText(entry[name] || null)))
+      nkaddAppendRows(sheet, tripIds.map(tripId => {
+        const values = {...entry, "Trip ID": tripId}
+        return headerNames.map(name => nkaddPlainText(values[name] || null))
+      }))
     } catch(e) {
-      console.error(`Not recorded on ${nkaddActivitySheetName}: ${action}, trip ${tripId}, ${agency}`)
+      console.error(`Not recorded on ${nkaddActivitySheetName}: ${action}, trip ${tripIds.join(", ")}, ${agency}`)
       logError(e)
     }
   })

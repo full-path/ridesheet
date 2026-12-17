@@ -497,16 +497,14 @@ function nkaddUiDecline(tripId, agency, reason) {
 
 /**
  * Claims several trips for an agency in one call, then returns fresh board
- * data. Trips are processed one at a time so a single failure (say, a trip
- * another agency grabbed first) does not stop the rest.
+ * data. A trip that can't be claimed (say, one another agency grabbed first)
+ * does not stop the rest.
  * @param {string[]} tripIds - The Trip IDs to claim.
  * @param {string} agency - The claiming agency; checked by `nkaddUiAct`.
  * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
  */
 function nkaddUiClaimMany(tripIds, agency) {
-  return nkaddUiAct("Accept selected", agency, actingAgency =>
-    nkaddRunForEach(tripIds, tripId => nkaddClaimTrip_(tripId, actingAgency, null), "claimed")
-  )
+  return nkaddUiAct("Accept selected", agency, actingAgency => nkaddClaimTrips_(tripIds, actingAgency))
 }
 
 /**
@@ -518,41 +516,7 @@ function nkaddUiClaimMany(tripIds, agency) {
  * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
  */
 function nkaddUiDeclineMany(tripIds, agency, reason) {
-  return nkaddUiAct("Decline selected", agency, actingAgency =>
-    nkaddRunForEach(tripIds, tripId => nkaddDeclineTrip_(tripId, actingAgency, reason), "declined")
-  )
-}
-
-/**
- * Applies a per-trip action to each ID and rolls the individual results up
- * into one `{ok, message}` for the dialog's toast. The whole list is refused if
- * any ID is invalid or there are more than `nkaddMaxBulkTrips`.
- * @param {string[]} tripIds - Trip IDs to act on.
- * @param {function(string): {ok: boolean, message: string}} action - The per-trip action.
- * @param {string} verb - Past-tense verb for the summary message ("claimed", "declined").
- * @returns {{ok: boolean, message: string}}
- */
-function nkaddRunForEach(tripIds, action, verb) {
-  const ids = Array.isArray(tripIds) ? [...new Set(tripIds)] : []
-  if (!ids.length) return {ok: false, message: "No trips were selected."}
-  if (!ids.every(nkaddIsTripId)) {
-    return {ok: false, message: "That selection isn't valid, so nothing was changed. Refresh and try again."}
-  }
-  if (ids.length > nkaddMaxBulkTrips) {
-    return {
-      ok: false,
-      message: `${ids.length} trips is too many at once, so nothing was changed. Select up to ${nkaddMaxBulkTrips}.`,
-    }
-  }
-  const failures = ids.map(tripId => ({tripId, result: action(tripId)})).filter(r => !r.result.ok)
-  const succeeded = ids.length - failures.length
-  const count = n => `${n} trip${n === 1 ? "" : "s"}`
-  if (!failures.length) return {ok: true, message: `${count(succeeded)} ${verb}.`}
-  return {
-    ok: false,
-    message: `${count(succeeded)} ${verb}; ${count(failures.length)} could not be: ` +
-      failures.map(f => f.tripId).join(", ") + ". " + failures[0].result.message,
-  }
+  return nkaddUiAct("Decline selected", agency, actingAgency => nkaddDeclineTrips_(tripIds, actingAgency, reason))
 }
 
 /**
