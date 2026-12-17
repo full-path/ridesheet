@@ -71,7 +71,8 @@ test("agencies: empty or missing list never falls back to built-in names", () =>
 })
 
 test("menu: demo and test items appear only where their files are installed; every item exists", () => {
-  const extras = {nkaddLoadDemoTrips: "nkadd_demo_data_local.js", nkaddRunIntegrationTests: "nkadd_integration_tests_local.js"}
+  const extras = {nkaddLoadDemoTrips: "nkadd_demo_data_local.js", nkaddRunIntegrationTests: "nkadd_integration_tests_local.js",
+    nkaddRunTimingReport: "nkadd_integration_tests_local.js"}
   for (const skip of [[], Object.values(extras)]) {
     const t = load({skip}), items = []
     let added = false
@@ -79,7 +80,7 @@ test("menu: demo and test items appear only where their files are installed; eve
     t.context.SpreadsheetApp.getUi = () => ({createMenu: () => menu})
     t.run(`buildLocalMenus()`)
     assert.ok(added)
-    assert.strictEqual(items.length, skip.length ? 3 : 5)
+    assert.strictEqual(items.length, skip.length ? 3 : 6)
     Object.keys(extras).forEach(fn => assert.strictEqual(items.includes(fn), !skip.length))
     items.forEach(fn => assert.strictEqual(t.run(`typeof ${fn}`), "function", fn))
   }

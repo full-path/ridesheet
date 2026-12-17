@@ -24,6 +24,8 @@
  *   where that file is installed; production pushes leave it out.
  * - **Run coordination tests** — checks the workflow against the real sheets
  *   (`nkadd_integration_tests_local.js`). Also left out of production.
+ * - **Time the trip board** — reports where the time goes in each action
+ *   (same file).
  */
 function buildLocalMenus() {
   const ui = SpreadsheetApp.getUi()
@@ -37,6 +39,7 @@ function buildLocalMenus() {
   }
   if (typeof nkaddRunIntegrationTests === "function") {
     menu.addItem("Run coordination tests…", "nkaddRunIntegrationTests")
+      .addItem("Time the trip board…", "nkaddRunTimingReport")
   }
   menu.addToUi()
 }

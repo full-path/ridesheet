@@ -53,28 +53,30 @@ function nkaddGetActiveEmail() {
  * @param {string} [details] - Anything else worth keeping, e.g. a decline reason.
  */
 function nkaddLogActivity(action, tripId, agency, how, details = "") {
-  try {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nkaddActivitySheetName) ||
-      nkaddRestoreActivitySheet()
-    const entry = {
-      "When": new Date(),
-      "Trip ID": tripId,
-      "Action": action,
-      "Agency": agency,
-      "User": nkaddGetActiveEmail() || (how === nkaddViaSheet ? nkaddUnknownEditor : "Unknown"),
-      "How": how,
-      "Details": details,
+  nkaddTimeStep("Record activity", () => {
+    try {
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nkaddActivitySheetName) ||
+        nkaddRestoreActivitySheet()
+      const entry = {
+        "When": new Date(),
+        "Trip ID": tripId,
+        "Action": action,
+        "Agency": agency,
+        "User": nkaddGetActiveEmail() || (how === nkaddViaSheet ? nkaddUnknownEditor : "Unknown"),
+        "How": how,
+        "Details": details,
+      }
+      const headerNames = getSheetHeaderNames(sheet)
+      const missing = Object.keys(entry).filter(name => !headerNames.includes(name))
+      if (missing.length) {
+        console.error(`${nkaddActivitySheetName} is missing ${missing.join(", ")}. Entry: ${JSON.stringify(entry)}`)
+      }
+      sheet.appendRow(headerNames.map(name => nkaddPlainText(entry[name] || null)))
+    } catch(e) {
+      console.error(`Not recorded on ${nkaddActivitySheetName}: ${action}, trip ${tripId}, ${agency}`)
+      logError(e)
     }
-    const headerNames = getSheetHeaderNames(sheet)
-    const missing = Object.keys(entry).filter(name => !headerNames.includes(name))
-    if (missing.length) {
-      console.error(`${nkaddActivitySheetName} is missing ${missing.join(", ")}. Entry: ${JSON.stringify(entry)}`)
-    }
-    sheet.appendRow(headerNames.map(name => nkaddPlainText(entry[name] || null)))
-  } catch(e) {
-    console.error(`Not recorded on ${nkaddActivitySheetName}: ${action}, trip ${tripId}, ${agency}`)
-    logError(e)
-  }
+  })
 }
 
 /**

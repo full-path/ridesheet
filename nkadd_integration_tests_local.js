@@ -1,5 +1,5 @@
 /**
- * @fileoverview Tests that run inside a real spreadsheet.
+ * @fileoverview Tests and timings that run inside a real spreadsheet.
  *
  * For the testing and demo spreadsheets only: `scripts/clasp-env.sh` leaves this
  * file out of production, so no other file may depend on anything in it.
@@ -297,4 +297,109 @@ function nkaddRemoveTestRows_() {
     })
     SpreadsheetApp.flush()
   })
+}
+
+/** @type {number} Stop starting new timings after this long, well inside Google's 6-minute limit. */
+const nkaddTimingBudgetMs = 200000
+
+/**
+ * Times board loads and each trip action on test trips, and shows where the
+ * time went. Exposed on the "NKADD Coordination" menu (see `build_local.js`).
+ */
+function nkaddRunTimingReport() {
+  try {
+    const ui = safeGetUi()
+    const name = SpreadsheetApp.getActiveSpreadsheet().getName()
+    if (ui) {
+      const response = ui.alert(
+        "Time the trip board",
+        `This adds test trips to "${name}", times each action on them, and removes them again. ` +
+          "It can take 5 minutes. Please don't edit the spreadsheet while it runs.\n\nContinue?",
+        ui.ButtonSet.YES_NO
+      )
+      if (response !== ui.Button.YES) return
+    }
+    const report = nkaddTimingReport_()
+    console.log(report)
+    if (ui) ui.alert("Trip board timings", report, ui.ButtonSet.OK)
+  } catch(e) {
+    logError(e)
+    SpreadsheetApp.getActiveSpreadsheet().toast(`The timings stopped early: ${e.message}`, "Trip board timings", 15)
+  }
+}
+
+/**
+ * Times each action and describes the results. Each timing does what the board
+ * does on a click: check access, act, then reload the board.
+ * @returns {string} The report, as plain text.
+ */
+function nkaddTimingReport_() {
+  const started = Date.now()
+  const agency = nkaddGetAgencies()[0]
+  const result = nkaddGetTripResults()[0]
+  const offered = {"Status": nkaddStatusOffered, "Agency": agency}
+  const held = {"Status": nkaddStatusClaimed, "Agency": agency}
+  const scenarios = [
+    {name: "Load board", times: 3, trips: 0, act: () => ({ok: true})},
+    {name: "Accept one trip", times: 3, trips: 1, sheet: "Trips", fields: offered,
+      act: ids => nkaddClaimTrip_(ids[0], agency)},
+    {name: "Decline one trip", times: 2, trips: 1, sheet: "Trips", fields: offered,
+      act: ids => nkaddDeclineTrip_(ids[0], agency, "timing")},
+    {name: "Report one result", times: 2, trips: 1, sheet: nkaddClaimedSheetName, fields: held,
+      act: ids => nkaddReportResults_(ids[0], agency, {"Trip Result": result})},
+    {name: "Accept 5 selected", times: 1, trips: 5, sheet: "Trips", fields: offered,
+      act: ids => nkaddRunForEach(ids, id => nkaddClaimTrip_(id, agency), "claimed")},
+  ]
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  const lines = ["Rows: " + nkaddTestSheetNames_().concat("Runs")
+    .map(name => [name, ss.getSheetByName(name)])
+    .filter(([name, sheet]) => sheet)
+    .map(([name, sheet]) => `${name} ${sheet.getLastRow() - 1}`).join(", ")]
+
+  nkaddRemoveTestRows_()   // left over from a run that was cut short
+  try {
+    scenarios.forEach(scenario => {
+      const runs = []
+      for (let i = 0; i < scenario.times; i++) {
+        if (Date.now() - started > nkaddTimingBudgetMs) break
+        const ids = Array.from({length: scenario.trips}, () => nkaddAddTestTrip_(scenario.sheet, scenario.fields))
+        const measured = nkaddMeasure(() => {
+          const isAction = scenario.trips > 0
+          if (isAction) nkaddTimeStep("Check access", nkaddGetUserAccess)
+          const outcome = scenario.act(ids)
+          const board = nkaddReadBoard_(agency)
+          nkaddExpectOk_(outcome)
+          nkaddExpect_(!board.error, board.error)
+        }, {settleWrites: true})
+        if (measured.error) {
+          lines.push("", `${scenario.name}: failed. ${measured.error.message}`)
+          return
+        }
+        runs.push(measured)
+      }
+      lines.push("", nkaddDescribeTimings_(scenario.name, runs))
+    })
+  } finally {
+    nkaddRemoveTestRows_()
+  }
+  return lines.join("\n")
+}
+
+/**
+ * Averages several timings of one action, slowest step first.
+ * @param {string} name - The action.
+ * @param {{totalMs: number, steps: Object<string, number>}[]} runs - Its timings.
+ * @returns {string} One line for the total and one for the steps.
+ */
+function nkaddDescribeTimings_(name, runs) {
+  if (!runs.length) return `${name}: not timed, to stay inside Google's time limit.`
+  const seconds = ms => (ms / 1000).toFixed(1)
+  const average = values => values.reduce((sum, value) => sum + value, 0) / runs.length
+  const steps = [...new Set(runs.flatMap(run => Object.keys(run.steps)))]
+    .map(step => ({step: step, ms: average(runs.map(run => run.steps[step] || 0))}))
+    .filter(({ms}) => ms >= 50)
+    .sort((a, b) => b.ms - a.ms)
+  return `${name}: ${seconds(average(runs.map(run => run.totalMs)))} s ` +
+    `(${runs.map(run => seconds(run.totalMs)).join(", ")})\n` +
+    steps.map(({step, ms}) => `   ${step} ${seconds(ms)}`).join("\n")
 }

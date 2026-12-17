@@ -256,7 +256,8 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
   const headerFormulas = cachedHeaderFormulas[destSheet.getName()]
   const idColumn = headerNames ? headerNames.indexOf("Trip ID") + 1 : 0
   if (!idColumn) throw new Error(`${destSheet.getName()} has no Trip ID column.`)
-  const destIds = destSheet.getRange(1, idColumn, destSheet.getLastRow(), 1).getValues().flat()
+  const destIds = nkaddTimeStep("Check for duplicates", () =>
+    destSheet.getRange(1, idColumn, destSheet.getLastRow(), 1).getValues().flat())
   if (destIds.some(id => String(id) === String(trip["Trip ID"]))) {
     throw nkaddUserError(
       `Trip ${trip["Trip ID"]} is already on the ${destSheet.getName()} sheet, so it wasn't moved. ` +
@@ -269,9 +270,11 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
     return isFormulaColumn || value === undefined || value === "" ? null : nkaddPlainText(value)
   })
 
-  destSheet.appendRow(rowValues)
-  const newRowPosition = destSheet.getLastRow()
-  const appendedId = destSheet.getRange(newRowPosition, idColumn).getValue()
+  const [newRowPosition, appendedId] = nkaddTimeStep("Add row", () => {
+    destSheet.appendRow(rowValues)
+    const lastRow = destSheet.getLastRow()
+    return [lastRow, destSheet.getRange(lastRow, idColumn).getValue()]
+  })
   if (String(appendedId) !== String(trip["Trip ID"])) {
     throw new Error(
       `Couldn't confirm trip ${trip["Trip ID"]} on ${destSheet.getName()} ` +
@@ -280,7 +283,7 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
   }
 
   try {
-    safelyDeleteRow(sourceSheet, trip)
+    nkaddTimeStep("Delete old row", () => safelyDeleteRow(sourceSheet, trip))
   } catch(e) {
     try {
       safelyDeleteRow(destSheet, {_rowPosition: newRowPosition})
@@ -294,7 +297,7 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
   // appendRow() doesn't carry formatting across. The move has already
   // succeeded, so a formatting failure is logged rather than reported.
   try {
-    applySheetFormatsAndValidation(destSheet, newRowPosition)
+    nkaddTimeStep("Format new row", () => applySheetFormatsAndValidation(destSheet, newRowPosition))
   } catch(e) { logError(e) }
 }
 
@@ -305,12 +308,14 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
  * @param {Object} fields - Values keyed by column name; `null` clears the cell.
  */
 function nkaddSetTripFields(tripRow, fields) {
-  const sheet = tripRow.getSheet()
-  const headerNames = getSheetHeaderNames(sheet, {forceRefresh: true}) || []
-  Object.keys(fields).forEach(name => {
-    const column = headerNames.indexOf(name) + 1
-    if (!column) throw new Error(`${sheet.getName()} has no "${name}" column.`)
-    sheet.getRange(tripRow.getRow(), column).setValue(fields[name] === null ? "" : nkaddPlainText(fields[name]))
+  nkaddTimeStep("Update trip", () => {
+    const sheet = tripRow.getSheet()
+    const headerNames = getSheetHeaderNames(sheet, {forceRefresh: true}) || []
+    Object.keys(fields).forEach(name => {
+      const column = headerNames.indexOf(name) + 1
+      if (!column) throw new Error(`${sheet.getName()} has no "${name}" column.`)
+      sheet.getRange(tripRow.getRow(), column).setValue(fields[name] === null ? "" : nkaddPlainText(fields[name]))
+    })
   })
 }
 
@@ -515,7 +520,7 @@ function nkaddOfferSelectedTrips() {
  */
 function nkaddWithLock(action) {
   const lock = LockService.getScriptLock()
-  if (!lock.tryLock(nkaddLockTimeoutMs)) {
+  if (!nkaddTimeStep("Wait for lock", () => lock.tryLock(nkaddLockTimeoutMs))) {
     const error = new Error(nkaddBusyMessage)
     error.busy = true
     throw error
@@ -621,7 +626,8 @@ function nkaddFindTrip(sheetName, tripId) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName)
   if (!sheet) throw new Error(`The "${sheetName}" sheet is missing.`)
   if (!tripId) return null
-  const trips = getRangeValuesAsTable(sheet.getDataRange(), {includeFormulaValues: false})
+  const trips = nkaddTimeStep("Find trip", () =>
+    getRangeValuesAsTable(sheet.getDataRange(), {includeFormulaValues: false}))
   if (!trips) throw new Error(`Couldn't read the "${sheetName}" sheet.`)
   const matches = trips.filter(row => String(row["Trip ID"]) === tripId)
   if (!matches.length) return null

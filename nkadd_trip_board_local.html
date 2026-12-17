@@ -728,11 +728,21 @@
       setControlsEnabled(false);
     }
 
+    // How long people actually wait, including the trip to Google and back. The
+    // server's own share is in the Apps Script Executions log.
+    function logWait(name, started) {
+      console.log('[timing] ' + name + ': ' + (Date.now() - started) + ' ms from click to answer');
+    }
+
     function load(agency) {
+      var started = Date.now();
       setBusy(true);
       hideNotice();
       google.script.run
-        .withSuccessHandler(onBoard)
+        .withSuccessHandler(function (data) {
+          logWait('nkaddGetBoardData', started);
+          onBoard(data);
+        })
         .withFailureHandler(function (err) {
           setBusy(false);
           showLoadError(err, agency);
@@ -917,10 +927,12 @@
     // ---- actions ----------------------------------------------------------
 
     function runAction(name, args) {
+      var started = Date.now();
       setBusy(true);
       hideNotice();
       var runner = google.script.run
         .withSuccessHandler(function (response) {
+          logWait(name, started);
           setBusy(false);
           if (!response) { toast('No response from the spreadsheet.', true); return; }
           toast(response.message, !response.ok);
