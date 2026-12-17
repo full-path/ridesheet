@@ -69,7 +69,8 @@ function nkaddIntegrationChecks_() {
     check("Setup has been run: sheets, columns and repair metadata", () => {
       const missing = []
       const expected = {
-        "Trips": ["Status", "Agency", "Declined By"],
+        "Trips": Object.keys(localColumns["Trips"]),
+        "Trip Archive": Object.keys(localColumns["Trip Archive"]),
         [claimed]: Object.keys(getConfiguredColumns()[claimed]),
         [nkaddActivitySheetName]: Object.keys(getConfiguredColumns()[nkaddActivitySheetName]),
       }

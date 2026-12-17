@@ -135,3 +135,21 @@ test("missing column: an edit in the sheet says why the trip didn't move", () =>
   assert.deepStrictEqual([ids(t.trips), ids(t.claimed)], [["T1", "T2"], ["C1"]])
   assert.ok(t.toasts.some(m => /missing "Earliest PU Time"/.test(m)), t.toasts.join("; "))
 })
+
+test("Est Appt Duration: setup adds it to all three sheets, and it follows the trip", () => {
+  const t = load()
+  for (const sheet of [t.trips, t.claimed, t.archive]) {
+    sheet.insertColumnAfter = () => sheet.data.forEach(row => row.push(""))
+  }
+  t.run(`{ const ss = SpreadsheetApp.getActiveSpreadsheet()
+    for (const name of ["Trips", "Claimed Trips", "Trip Archive"]) {
+      const column = getConfiguredColumns()[name]["Est Appt Duration"]
+      if (column.numberFormat !== "0" || column.dataValidation.allowInvalid !== false) throw new Error(name)
+      nkaddAddMissingColumns(ss.getSheetByName(name), Object.keys(localColumns[name]))
+    } }`)
+  t.trips.data[1][t.trips.data[0].indexOf("Est Appt Duration")] = 45
+  assert.strictEqual(t.run(`nkaddClaimTrip_("T1", "OCPT")`).ok, true)
+  assert.strictEqual(rowOf(t.claimed, "T1")["Est Appt Duration"], 45)
+  assert.strictEqual(t.run(`nkaddReportResults_("T1", "OCPT", {"Trip Result": "Completed"})`).ok, true)
+  assert.strictEqual(rowOf(t.archive, "T1")["Est Appt Duration"], 45)
+})

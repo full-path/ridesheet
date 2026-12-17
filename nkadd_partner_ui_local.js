@@ -55,6 +55,7 @@ const nkaddPreferredExportFields = [
   "Latest PU Time",
   "DO Time",
   "Appt Time",
+  "Est Appt Duration",
   "Customer Name and ID",
   "PU Address",
   "DO Address",

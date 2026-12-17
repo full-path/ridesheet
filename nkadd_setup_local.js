@@ -9,8 +9,8 @@
  *    columns. The first two are seeded from `nkaddTripStatuses` /
  *    `nkaddAgencies` (constants_local.js); User:Agency is seeded with the
  *    person running setup as NKADD staff, and protected.
- * 2. Adding `"Status"`, `"Agency"`, and `"Declined By"` to the Trips sheet and
- *    `"Status"` / `"Agency"` to Trip Archive.
+ * 2. Adding the columns `localColumns` (constants_local.js) lists for Trips and
+ *    Trip Archive, such as `"Status"` and `"Est Appt Duration"`.
  * 3. Creating the `"Claimed Trips"` sheet with the header row defined in
  *    `localColumns` (constants_local.js), and the `"Trip Activity"` sheet that
  *    records who did what (nkadd_activity_local.js).
@@ -48,8 +48,8 @@ function nkaddSetUpCoordination() {
     changes = changes.concat(nkaddSetUpUserAgencyColumn(lookupsSheet))
 
     // 2. Coordination columns on the sheets that already exist.
-    changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trips"), ["Status", "Agency", "Declined By"]))
-    changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trip Archive"), ["Status", "Agency"]))
+    changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trips"), Object.keys(localColumns["Trips"])))
+    changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trip Archive"), Object.keys(localColumns["Trip Archive"])))
 
     // 3. The Claimed Trips and Trip Activity sheets.
     changes = changes.concat(nkaddCreateClaimedSheet())

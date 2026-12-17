@@ -184,6 +184,22 @@ const localSheetsWithHeaders = [nkaddClaimedSheetName, nkaddActivitySheetName]
 const localColumnsToRemove = {}
 
 /**
+ * `"Est Appt Duration"`: how long the rider's appointment should take, in whole
+ * minutes. The same on Trips, Claimed Trips and Trip Archive. Google Sheets has
+ * no whole-number rule, so the check only refuses text and negative numbers.
+ * @type {Object}
+ */
+const nkaddEstApptDurationColumn = {
+  numberFormat: "0",
+  dataValidation: {
+    criteriaType: "NUMBER_GREATER_THAN_OR_EQUAL_TO",
+    args: [0],
+    allowInvalid: false,
+    helpText: "Value must be the estimated appointment length in whole minutes, e.g. 45.",
+  },
+}
+
+/**
  * Column definitions for the status/agency columns and the Claimed Trips sheet.
  *
  * `getConfiguredColumns()` merges these over `defaultColumns`, so the entries
@@ -213,6 +229,7 @@ const localColumns = {
     // Running list of agencies that have passed on this trip, so the same
     // agency is not offered it twice and the history is visible to NKADD.
     "Declined By": {},
+    "Est Appt Duration": nkaddEstApptDurationColumn,
   },
   [nkaddClaimedSheetName]: {
     "Trip Date": {
@@ -293,6 +310,7 @@ const localColumns = {
         helpText: "Value must be a valid time.",
       },
     },
+    "Est Appt Duration": nkaddEstApptDurationColumn,
     "Actual PU Time": {
       numberFormat: 'h":"mm am/pm',
       dataValidation: {
@@ -370,6 +388,7 @@ const localColumns = {
         helpText: "Value must be a participating agency.",
       },
     },
+    "Est Appt Duration": nkaddEstApptDurationColumn,
   },
   // nkaddLogActivity_() fills these in by name, so a new column needs a value there too.
   [nkaddActivitySheetName]: {
