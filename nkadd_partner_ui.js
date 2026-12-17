@@ -137,14 +137,9 @@ function nkaddGetBoardData(agency) {
     const claimedRows = getRangeValuesAsTable(claimedSheet.getDataRange(), {includeFormulaValues: false})
       .filter(row => isCompleteTrip(row))
 
-    const offered = tripRows.filter(row =>
-      row["Status"] === nkaddStatusOffered && row["Agency"] === selectedAgency
-    )
-    const open = tripRows.filter(row =>
-      !row["Agency"] &&
-      [nkaddStatusNeedsAgency, nkaddStatusDeclined].includes(row["Status"]) &&
-      !nkaddHasDeclined(row["Declined By"], selectedAgency)
-    )
+    // The same rules nkaddClaimTrip and nkaddDeclineTrip enforce on the server.
+    const offered = tripRows.filter(row => nkaddIsOfferedTo(row, selectedAgency))
+    const open = tripRows.filter(row => nkaddIsOpenTo(row, selectedAgency))
     const claimed = claimedRows.filter(row =>
       row["Agency"] === selectedAgency && !row["Trip Result"]
     )
@@ -162,7 +157,7 @@ function nkaddGetBoardData(agency) {
     }
   } catch(e) {
     logError(e)
-    return {error: "Could not load the trip board. Check the Debug Log for details."}
+    return {error: "Could not load the trip board. Please try again; if this keeps happening, let NKADD know."}
   }
 }
 
@@ -430,7 +425,7 @@ function nkaddUiReturn(tripId, agency) {
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiReportResults(tripId, agency, tripResult) {
-  const result = nkaddReportResults(tripId, {"Trip Result": tripResult})
+  const result = nkaddReportResults(tripId, agency, {"Trip Result": tripResult})
   return {...result, board: nkaddGetBoardData(agency)}
 }
 

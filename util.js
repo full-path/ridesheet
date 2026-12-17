@@ -28,11 +28,14 @@ function log(d, ...args) {
 }
 
 /**
- * Logs a caught error's name, message, and stack trace to the Debug Log sheet.
- * Intended to be called from catch blocks throughout the codebase.
+ * Records a caught error. It always goes to the Apps Script execution log
+ * (and Cloud Logging) via `console.error`, whatever the `logLevel`, so errors
+ * are never lost. It also goes to the Debug Log sheet when `logLevel` is
+ * `"verbose"`. Intended to be called from catch blocks throughout the codebase.
  * @param {Error} e - The caught error object.
  */
 function logError(e) {
+  console.error(e && e.stack ? e.stack : e)
   log(e.name + ': ' + e.message, e.stack)
 }
 

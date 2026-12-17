@@ -92,6 +92,8 @@ push_production() {
   echo "  commit:  $(git -C "$REPO_ROOT" log -1 --format='%h %s')"
   echo "  branch:  $branch"
   echo "Agencies get this code the next time they open the trip board."
+  echo "Before continuing, name a version of the production spreadsheet"
+  echo "(File → Version history → Name current version). See docs/release-checklist.md."
   printf 'Type "production" to continue: '
   read -r answer
   [ "$answer" = "production" ] || die "cancelled; nothing was pushed."
