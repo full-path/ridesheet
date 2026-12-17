@@ -10,6 +10,15 @@ script for setup (`init`) and the guardrails on production pushes.
 
 ## 1. Commit and push to GitHub
 
+Run the tests first. They need Node 22 or later and nothing else installed;
+the trip board page tests also need Chrome, and are skipped without it.
+
+```sh
+npm test
+```
+
+GitHub runs the same tests on every push. Wait for them to pass.
+
 Production pushes are made from the committed code, and they refuse to run
 until that commit is on GitHub.
 
@@ -19,8 +28,12 @@ until that commit is on GitHub.
 scripts/clasp-env.sh testing push
 ```
 
-In the **testing** spreadsheet, open NKADD Coordination → Partner agency trip
-board and check what the change touches. For anything in the trip workflow,
+In the **testing** spreadsheet, reload and run NKADD Coordination → **Run
+coordination tests…**. It moves its own test trips between the real sheets and
+removes them afterwards. Every check should pass.
+
+The tests don't cover clicks on the board or genuine edits. Open NKADD
+Coordination → Partner agency trip board and check what the change touches. For anything in the trip workflow,
 run all of these:
 
 - [ ] Accept an offered trip, and accept one from the open pool.
@@ -30,6 +43,11 @@ run all of these:
 - [ ] Report a result for a claimed trip; it should reach Trip Archive.
 - [ ] On the Trips sheet, change a Status to "Claimed" by hand; on Claimed
       Trips, enter a Trip Result by hand.
+- [ ] With two people signed in as different agencies, accept the same open
+      trip at the same moment. One gets it; the other sees a clear message.
+- [ ] In a browser signed into several Google accounts, where the default one
+      can't open the spreadsheet, the board explains the problem.
+- [ ] Generate a driver manifest and run a backup.
 - [ ] Open the Apps Script editor's **Executions** page and check that none of
       the runs above logged errors.
 
@@ -46,15 +64,16 @@ if the release damages it.
 scripts/clasp-env.sh production push
 ```
 
-You'll be shown the commit and asked to type `production`. The demo data file
-(`nkadd_demo_data_local.js`) is left out, so production has no "Load ConOps 5.1
-demo trips" menu item.
+You'll be shown the commit and asked to type `production`. The demo data
+and coordination test files are left out, so production has neither of their
+menu items.
 
 ## 5. Check production
 
 - [ ] Open the trip board in production and confirm it loads. Don't accept or
       decline live trips just to test.
-- [ ] Confirm the NKADD Coordination menu has no demo trips item.
+- [ ] Confirm the NKADD Coordination menu has no demo trips or
+      coordination tests item.
 - [ ] Watch the Executions page for errors over the next few hours.
 
 ## Rolling back

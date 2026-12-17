@@ -22,6 +22,8 @@
  * - **Load ConOps 5.1 demo trips** — the split round trip from the ConOps,
  *   offered to OCPT and Proudworks (`nkadd_demo_data_local.js`). Shown only
  *   where that file is installed; production pushes leave it out.
+ * - **Run coordination tests** — checks the workflow against the real sheets
+ *   (`nkadd_integration_tests_local.js`). Also left out of production.
  */
 function buildLocalMenus() {
   const ui = SpreadsheetApp.getUi()
@@ -32,6 +34,9 @@ function buildLocalMenus() {
     .addItem("Set up coordination sheets", "nkaddSetUpCoordination")
   if (typeof nkaddLoadDemoTrips === "function") {
     menu.addItem("Load ConOps 5.1 demo trips…", "nkaddLoadDemoTrips")
+  }
+  if (typeof nkaddRunIntegrationTests === "function") {
+    menu.addItem("Run coordination tests…", "nkaddRunIntegrationTests")
   }
   menu.addToUi()
 }

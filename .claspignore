@@ -1,0 +1,6 @@
+# Only the app's own files, all at the top level, go to Apps Script. Without
+# this, clasp would also push tests/ and any other .js file it finds.
+**/**
+!appsscript.json
+!*.js
+!*.html

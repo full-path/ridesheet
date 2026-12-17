@@ -18,7 +18,10 @@
 # must already be on GitHub, and you must type "production" to confirm. The
 # push is made from a `git archive` export of HEAD, so production always
 # matches a commit, even if ignored or untracked files are lying around.
-# The one difference is the demo data file, which is left out. Testing and demo push the working copy as-is.
+# The one difference is that the files in NON_PRODUCTION_FILES are left out.
+# Testing and demo push the working copy as-is.
+#
+# .claspignore limits every push to the app's own top-level files.
 #
 # `pull` overwrites local files, so it requires a clean working tree for
 # every environment.
@@ -26,7 +29,7 @@
 set -euo pipefail
 
 ENVIRONMENTS="production testing demo"
-DEMO_ONLY_FILE="nkadd_demo_data_local.js"
+NON_PRODUCTION_FILES="nkadd_demo_data_local.js nkadd_integration_tests_local.js"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 die() { echo "clasp-env: $*" >&2; exit 1; }
@@ -77,7 +80,7 @@ cmd_list() {
 }
 
 push_production() {
-  local script_id commit branch answer export_dir
+  local script_id commit branch answer export_dir file
   script_id="$(script_id_of production)"
   require_clean_tree "A production push"
 
@@ -102,7 +105,7 @@ push_production() {
   export_dir="$(mktemp -d)"
   trap "rm -rf '$export_dir'" EXIT
   git -C "$REPO_ROOT" archive "$commit" | tar -x -C "$export_dir"
-  rm -f "$export_dir/$DEMO_ONLY_FILE"
+  for file in $NON_PRODUCTION_FILES; do rm -f "$export_dir/$file"; done
   cp "$(project_file production)" "$export_dir/.clasp.json"
   # --force skips clasp's own manifest prompt; the typed confirmation covers it.
   (cd "$export_dir" && clasp push --force)

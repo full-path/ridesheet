@@ -1,0 +1,9 @@
+{
+  "name": "ridesheet-nkadd",
+  "private": true,
+  "description": "Development tools only. The app itself runs in Google Apps Script and is pushed with scripts/clasp-env.sh.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  }
+}
