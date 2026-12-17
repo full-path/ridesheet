@@ -71,9 +71,9 @@ function probe() {
 
   // A reason that is too long is asked for again, keeping the text.
   const answers = ["toolong", " fine "], prompts = []
-  window.prompt = (question, text) => { prompts.push(text); return answers.shift() }
+  window.prompt = (question, text) => { prompts.push(text); return answers.length ? answers.shift() : null }
   $("[data-act=decline]").click()
-  seen.prompts = prompts
+  seen.prompts = prompts.slice()
   seen.declineCall = window.calls.at(-1)
 
   window.confirm = () => true
@@ -88,6 +88,35 @@ function probe() {
   window.serverError = denied
   $("[data-act=accept]").click(); seen.deniedAction = look()
   $("#refresh").click(); seen.deniedLoad = look()
+
+  // TANK's board was showing. Switch to OCPT, have that load fail, then use
+  // every control. TANK's trips must not come back under OCPT's name.
+  const errors = []
+  window.onerror = message => { errors.push(String(message)) }
+  const useEverything = () => {
+    document.querySelectorAll(".tab").forEach(tab => tab.click())
+    $(".tab[data-list=offered]").click()
+    ;["#select-all", "#accept-selected", "#decline-selected", "#toggle-panel", "#toggle-panel", "#copy"].forEach(id => $(id).click())
+    for (const id of ["#format", "#include-header", "#template", "#add-field"]) {
+      if ($(id).disabled) continue   // a person can't change these
+      $(id).dispatchEvent(new Event("input", {bubbles: true}))
+      $(id).dispatchEvent(new Event("change", {bubbles: true}))
+    }
+  }
+  choose("OCPT"); useEverything()
+  seen.failedSwitch = {...look(), count: $("[data-count=offered]").textContent, preview: $("#preview").value}
+  window.serverError = null
+  $("#retry-load") ? $("#retry-load").click() : $("#refresh").click()
+  seen.retried = {...look(), boardAgency: board && board.agency}
+
+  // The same when nothing has ever loaded.
+  board = null; settings = null; window.serverError = "boom"
+  load(null); useEverything()
+  seen.neverLoaded = look()
+  window.serverError = null
+  choose("TANK"); useEverything()
+  seen.recovered = {...look(), formatDisabled: $("#format").disabled}
+  seen.errors = errors
   return seen
 }
 
@@ -159,4 +188,19 @@ test("page: the several-Google-accounts error is recognized and explained", {ski
   assert.deepStrictEqual(seen.mixup, [true, false, false, false])
   assert.match(seen.deniedAction.noticeText, /No trips were changed.*more than one Google account/)
   assert.match(seen.deniedLoad.empty, /which account/)
+})
+
+test("page: if switching agency fails, the old agency's trips don't come back", {skip}, () => {
+  const {failedSwitch, retried} = seenInChrome()
+  assert.deepStrictEqual([failedSwitch.agency, failedSwitch.cards, failedSwitch.count], ["OCPT", 0, "–"])
+  assert.match(failedSwitch.empty, /which account/)
+  assert.doesNotMatch(failedSwitch.preview, /quotes/)
+  assert.deepStrictEqual([retried.agency, retried.boardAgency, retried.cards], ["OCPT", "OCPT", 1])
+})
+
+test("page: no control breaks while no board is loaded, and all work again after", {skip}, () => {
+  const {neverLoaded, recovered, errors} = seenInChrome()
+  assert.deepStrictEqual(errors, [])
+  assert.strictEqual(neverLoaded.empty, "Couldn't load trips")
+  assert.deepStrictEqual([recovered.cards, recovered.acceptButtons, recovered.formatDisabled], [1, 1, false])
 })

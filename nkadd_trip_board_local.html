@@ -139,6 +139,7 @@
     }
 
     .btn:hover { background: var(--blue-wash); }
+    .tab:disabled { opacity: .5; cursor: default; }
     .btn:disabled { color: var(--ink-faint); background: var(--canvas); cursor: default; }
 
     .btn.primary {
@@ -679,7 +680,7 @@
       var mixup = isAccountMixup(err);
       var title = mixup ? accountMixupTitle : "Couldn't load trips";
       var help = mixup ? accountMixupHelp : (errorText(err) || 'Something went wrong while reading the spreadsheet.');
-      loadFailed = true;
+      forgetBoard();
       hideNotice();   // the list explains it; a banner would repeat it
       el('list').innerHTML = '<div class="empty"><strong>' + esc(title) + '</strong>' +
         '<div class="help">' + esc(help) + '</div>' +
@@ -704,6 +705,29 @@
 
     // ---- loading ----------------------------------------------------------
 
+    // Everything that reads `board` or `settings`. Off until a board loads.
+    // Refresh, the agency picker and the panel toggle always work.
+    var BOARD_CONTROLS = '.tab, #bulk-bar button, #format, #include-header, #template, ' +
+      '#add-field, #picked button, #copy';
+
+    function setControlsEnabled(isEnabled) {
+      document.querySelectorAll(BOARD_CONTROLS).forEach(function (control) {
+        control.disabled = !isEnabled;
+      });
+    }
+
+    // After a failed load the picker may already name a different agency, so the
+    // old board must not stay usable behind the error message.
+    function forgetBoard() {
+      board = null;
+      loadFailed = true;
+      document.querySelectorAll('[data-count]').forEach(function (count) { count.textContent = '–'; });
+      el('selected-count').textContent = '';
+      el('preview-count').textContent = '';
+      el('preview').value = '';
+      setControlsEnabled(false);
+    }
+
     function load(agency) {
       setBusy(true);
       hideNotice();
@@ -718,13 +742,15 @@
 
     function onBoard(data) {
       setBusy(false);
-      loadFailed = false;
       if (!data || data.error) {
+        forgetBoard();
         el('list').innerHTML = '<div class="empty"><strong>Setup needed</strong>' +
           '<div class="help">' + esc(data && data.error ? data.error : 'No data returned.') + '</div></div>';
         return;
       }
       board = data;
+      loadFailed = false;
+      setControlsEnabled(true);   // before rendering, which turns some off again
       if (!settings) {
         settings = data.settings;
         applySettingsToControls();
@@ -1003,7 +1029,7 @@
       load(this.value);
     });
 
-    el('refresh').addEventListener('click', function () { load(board ? board.agency : null); });
+    el('refresh').addEventListener('click', function () { load(el('agency').value); });
 
     el('notice-close').addEventListener('click', hideNotice);
 
@@ -1225,6 +1251,7 @@
 
     // ---- go ---------------------------------------------------------------
 
+    setControlsEnabled(false);
     load(null);
   </script>
 </body>
