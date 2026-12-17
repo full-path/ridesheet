@@ -375,7 +375,7 @@ function nkaddHasDeclined(declinedBy, agency) {
  *   problem found, and always has at least one when `agencies` is empty.
  */
 function nkaddGetUserAccess() {
-  const email = (Session.getActiveUser().getEmail() || "").trim().toLowerCase()
+  const email = nkaddGetActiveEmail()
   const access = {email: email, agencies: [], isStaff: false, errors: []}
   if (!email) {
     access.errors.push(

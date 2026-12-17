@@ -67,6 +67,9 @@
 /** @type {string} Sheet that holds trips an agency has claimed but not yet reported results for. */
 const nkaddClaimedSheetName = "Claimed Trips"
 
+/** @type {string} Sheet that records who did what to each trip. Filled in by nkadd_activity.js. */
+const nkaddActivitySheetName = "Trip Activity"
+
 /**
  * Header of the Lookups column that says which agency each person may act for
  * on the trip board. Each cell is `email:agency`, e.g. `dispatch@ocpt.org:OCPT`.
@@ -174,8 +177,8 @@ const localNamedRanges = {
 const localNamedRangesToRemove = []
 
 const localSheetsToRemove = []
-const localSheets = [nkaddClaimedSheetName]
-const localSheetsWithHeaders = [nkaddClaimedSheetName]
+const localSheets = [nkaddClaimedSheetName, nkaddActivitySheetName]
+const localSheetsWithHeaders = [nkaddClaimedSheetName, nkaddActivitySheetName]
 
 const localColumnsToRemove = {}
 
@@ -366,6 +369,18 @@ const localColumns = {
         helpText: "Value must be a participating agency.",
       },
     },
+  },
+  // nkaddLogActivity() fills these in by name, so a new column needs a value there too.
+  [nkaddActivitySheetName]: {
+    "When": {
+      numberFormat: "M/d/yyyy h:mm am/pm",
+    },
+    "Trip ID": {},
+    "Action": {},
+    "Agency": {},
+    "User": {},
+    "How": {},
+    "Details": {},
   },
   "Lookups": {
     "Trip Statuses": {},

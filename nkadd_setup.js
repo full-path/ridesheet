@@ -12,7 +12,8 @@
  * 2. Adding `"Status"`, `"Agency"`, and `"Declined By"` to the Trips sheet and
  *    `"Status"` / `"Agency"` to Trip Archive.
  * 3. Creating the `"Claimed Trips"` sheet with the header row defined in
- *    `localColumns` (constants_local.js).
+ *    `localColumns` (constants_local.js), and the `"Trip Activity"` sheet that
+ *    records who did what (nkadd_activity.js).
  * 4. Rebuilding named ranges, developer metadata, and validation so the new
  *    columns behave like every other configured column.
  *
@@ -50,8 +51,17 @@ function setUpNkaddDemo() {
     changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trips"), ["Status", "Agency", "Declined By"]))
     changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trip Archive"), ["Status", "Agency"]))
 
-    // 3. The Claimed Trips sheet itself.
+    // 3. The Claimed Trips and Trip Activity sheets.
     changes = changes.concat(nkaddCreateClaimedSheet())
+    const activitySheet = ss.getSheetByName(nkaddActivitySheetName)
+    if (activitySheet) {
+      changes = changes.concat(
+        nkaddAddMissingColumns(activitySheet, Object.keys(getConfiguredColumns()[nkaddActivitySheetName]))
+      )
+    } else {
+      nkaddRestoreActivitySheet()
+      changes.push(`Created or restored the "${nkaddActivitySheetName}" sheet.`)
+    }
 
     // 4. Make the new columns behave like configured columns.
     buildNamedRanges()

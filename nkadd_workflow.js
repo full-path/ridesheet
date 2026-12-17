@@ -37,6 +37,9 @@
  * so two agencies can't claim the same trip at once and no move shifts rows
  * underneath another. Moves never fail silently: `nkaddMoveRow` throws on any
  * failure and never leaves a trip on two sheets.
+ *
+ * Each action is recorded, with who took it, on the Trip Activity sheet
+ * (nkadd_activity.js).
  */
 
 /** @type {number} How long to wait for another update to finish before giving up, in ms. */
@@ -85,6 +88,8 @@ function nkaddHandleStatusEdit(range) {
   // A multi-column paste can fire this after a sibling trigger already moved
   // the row, leaving us pointed at a blank or shifted row.
   if (!isCompleteTrip(trip)) return
+  const logEdit = (action, details) =>
+    nkaddLogActivity(action, trip["Trip ID"], trip["Agency"], nkaddViaSheet, details)
 
   if (sheetName === "Trips") {
     if (status === nkaddStatusClaimed) {
@@ -94,6 +99,7 @@ function nkaddHandleStatusEdit(range) {
         return
       }
       nkaddMoveToClaimed(tripRow, trip["Agency"])
+      logEdit("Claimed")
       ss.toast(`Trip moved to "${nkaddClaimedSheetName}" for ${trip["Agency"]}.`, "Trip claimed", 5)
     } else if (status === nkaddStatusClosed) {
       if (!trip["Trip Result"]) {
@@ -102,11 +108,15 @@ function nkaddHandleStatusEdit(range) {
         return
       }
       nkaddMoveToArchive(tripRow)
+      logEdit("Results reported", trip["Trip Result"])
       ss.toast("Trip moved to Trip Archive.", "Trip closed", 5)
+    } else if (status === nkaddStatusOffered || status === nkaddStatusDeclined) {
+      logEdit(status)
     }
   } else if (sheetName === nkaddClaimedSheetName) {
     if (status === nkaddStatusReturned) {
       nkaddMoveToTrips(tripRow, trip["Agency"])
+      logEdit("Returned")
       ss.toast(`Trip returned to the Trips sheet as "${nkaddStatusNeedsAgency}".`, "Trip returned", 5)
     } else if (status === nkaddStatusClosed) {
       if (!trip["Trip Result"]) {
@@ -115,6 +125,7 @@ function nkaddHandleStatusEdit(range) {
         return
       }
       nkaddMoveToArchive(tripRow)
+      logEdit("Results reported", trip["Trip Result"])
       ss.toast("Trip moved to Trip Archive.", "Trip closed", 5)
     }
   }
@@ -133,8 +144,10 @@ function nkaddTripResultEditTrigger(range) {
     nkaddWithLock(() => {
       const tripRow = getFullRow(range)
       // See the note in nkaddHandleStatusEdit about multi-column pastes.
-      if (!isCompleteTrip(getRangeValuesAsTable(tripRow, {includeFormulaValues: false})[0])) return
+      const trip = getRangeValuesAsTable(tripRow, {includeFormulaValues: false})[0]
+      if (!isCompleteTrip(trip)) return
       nkaddMoveToArchive(tripRow)
+      nkaddLogActivity("Results reported", trip["Trip ID"], trip["Agency"], nkaddViaSheet, trip["Trip Result"])
       SpreadsheetApp.getActiveSpreadsheet().toast(
         "Results recorded. Trip moved to Trip Archive.", "Trip closed", 5
       )
@@ -324,7 +337,7 @@ function nkaddClaimTrip_(tripId, agency, agencyNotes) {
       return {ok: false, message: "That trip is no longer available to you. Refresh to see the latest trips."}
     }
     nkaddMoveToClaimed(found.tripRow, agency, notes)
-    log("NKADD trip claimed", `${tripId} claimed by ${agency}`)
+    nkaddLogActivity("Claimed", tripId, agency, nkaddViaBoard, notes)
     return {ok: true, message: `Claimed. The trip is now on the ${nkaddClaimedSheetName} sheet.`}
   })
 }
@@ -362,7 +375,7 @@ function nkaddDeclineTrip_(tripId, agency, reason) {
       valuesToChange["Notes"] = [trip["Notes"], `${agency} declined: ${reasonText}`].filter(Boolean).join(" | ")
     }
     nkaddSetTripFields(found.tripRow, valuesToChange)
-    log("NKADD trip declined", `${tripId} declined by ${agency}`)
+    nkaddLogActivity("Declined", tripId, agency, nkaddViaBoard, reasonText)
     return {ok: true, message: "Declined. NKADD can now offer this trip to another agency."}
   })
 }
@@ -384,7 +397,7 @@ function nkaddReturnTrip_(tripId, agency) {
       return {ok: false, message: "That trip is held by another agency. Refresh to see the latest trips."}
     }
     nkaddMoveToTrips(found.tripRow, agency)
-    log("NKADD trip returned", `${tripId} returned by ${agency}`)
+    nkaddLogActivity("Returned", tripId, agency, nkaddViaBoard)
     return {ok: true, message: "Returned. NKADD will offer this trip to another agency."}
   })
 }
@@ -418,7 +431,7 @@ function nkaddReportResults_(tripId, agency, results) {
       return {ok: false, message: "That trip is held by another agency. Refresh to see the latest trips."}
     }
     nkaddMoveToArchive(found.tripRow, results)
-    log("NKADD trip results reported", `${tripId}: ${results["Trip Result"]}`)
+    nkaddLogActivity("Results reported", tripId, agency, nkaddViaBoard, results["Trip Result"])
     return {ok: true, message: "Results recorded. The trip moved to Trip Archive."}
   })
 }
@@ -474,6 +487,7 @@ function nkaddOfferSelectedTrips() {
       }
       trips.forEach(trip => {
         nkaddSetTripFields(sheet.getRange(trip._rowPosition, 1), {"Status": nkaddStatusOffered, "Agency": agency})
+        nkaddLogActivity("Offered", trip["Trip ID"], agency, nkaddViaMenu)
       })
       ss.toast(`${pluralize(trips.length, "trip")} offered to ${agency}.`, "Trips offered", 5)
     })
