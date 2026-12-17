@@ -8,7 +8,7 @@
  * existing menu are already set up.
  *
  * This instance adds an "NKADD Coordination" menu for the regional trip
- * coordination demo (see constants_local.js for the workflow overview).
+ * coordination workflow (see constants_local.js for the workflow overview).
  */
 
 /**
@@ -20,15 +20,18 @@
  * - **Set up coordination sheets** — creates the Status/Agency columns, the
  *   Claimed Trips sheet, and the lookups they depend on (`nkadd_setup_local.js`).
  * - **Load ConOps 5.1 demo trips** — the split round trip from the ConOps,
- *   offered to OCPT and Proudworks (`nkadd_demo_data_local.js`).
+ *   offered to OCPT and Proudworks (`nkadd_demo_data_local.js`). Shown only
+ *   where that file is installed; production pushes leave it out.
  */
 function buildLocalMenus() {
   const ui = SpreadsheetApp.getUi()
-  ui.createMenu("NKADD Coordination")
+  const menu = ui.createMenu("NKADD Coordination")
     .addItem("Partner agency trip board…", "showPartnerTripBoard")
     .addItem("Offer selected trips to an agency…", "nkaddOfferSelectedTrips")
     .addSeparator()
-    .addItem("Set up coordination sheets", "setUpNkaddDemo")
-    .addItem("Load ConOps 5.1 demo trips…", "nkaddLoadDemoTrips")
-    .addToUi()
+    .addItem("Set up coordination sheets", "nkaddSetUpCoordination")
+  if (typeof nkaddLoadDemoTrips === "function") {
+    menu.addItem("Load ConOps 5.1 demo trips…", "nkaddLoadDemoTrips")
+  }
+  menu.addToUi()
 }

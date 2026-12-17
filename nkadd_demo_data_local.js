@@ -1,6 +1,9 @@
 /**
  * @fileoverview Sample data for walking through ConOps scenario 5.1.
  *
+ * For the testing and demo spreadsheets only: `scripts/clasp-env.sh` leaves this
+ * file out of production, so no other file may depend on anything in it.
+ *
  * `nkaddLoadDemoTrips()` creates the split round trip described in section 5.1
  * of the Regional Mobility Initiative ConOps — "Betty," age 74, travelling from
  * Grant County to a cardiology follow-up at St. Elizabeth Edgewood and home

@@ -17,8 +17,8 @@
 # Production pushes are guarded: the working tree must be clean, the commit
 # must already be on GitHub, and you must type "production" to confirm. The
 # push is made from a `git archive` export of HEAD, so production always
-# matches a commit exactly, even if ignored or untracked files are lying
-# around. Testing and demo push the working copy as-is.
+# matches a commit, even if ignored or untracked files are lying around.
+# The one difference is the demo data file, which is left out. Testing and demo push the working copy as-is.
 #
 # `pull` overwrites local files, so it requires a clean working tree for
 # every environment.
@@ -26,6 +26,7 @@
 set -euo pipefail
 
 ENVIRONMENTS="production testing demo"
+DEMO_ONLY_FILE="nkadd_demo_data_local.js"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 die() { echo "clasp-env: $*" >&2; exit 1; }
@@ -101,6 +102,7 @@ push_production() {
   export_dir="$(mktemp -d)"
   trap "rm -rf '$export_dir'" EXIT
   git -C "$REPO_ROOT" archive "$commit" | tar -x -C "$export_dir"
+  rm -f "$export_dir/$DEMO_ONLY_FILE"
   cp "$(project_file production)" "$export_dir/.clasp.json"
   # --force skips clasp's own manifest prompt; the typed confirmation covers it.
   (cd "$export_dir" && clasp push --force)

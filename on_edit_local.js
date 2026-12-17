@@ -42,7 +42,7 @@ const finalLocalSheetTriggers  = {}
  * Local cell-level triggers keyed by named range name (prefix `"localCode"`).
  * Each entry maps to a handler function and a `callOncePerRow` flag.
  *
- * NKADD coordination demo triggers (see nkadd_workflow_local.js):
+ * NKADD coordination triggers (see nkadd_workflow_local.js):
  * - `localCodeNkaddStatus`     → `nkaddStatusEditTrigger` — moves a trip between
  *   the Trips, Claimed Trips, and Trip Archive sheets when its Status changes.
  * - `localCodeNkaddTripResult` → `nkaddTripResultEditTrigger` — closes and

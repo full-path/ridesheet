@@ -1,5 +1,5 @@
 /**
- * @fileoverview Trip coordination workflow for the NKADD regional demo.
+ * @fileoverview Trip coordination workflow for NKADD and its partner agencies.
  *
  * Moves a trip between the three sheets that make up the coordination
  * lifecycle, driven by the `"Status"` column defined in constants_local.js:
@@ -673,12 +673,13 @@ function nkaddAddToDeclinedBy(existing, agency) {
 }
 
 /**
- * Returns the participating agency list from the Lookups sheet, falling back to
- * `nkaddAgencies` (constants_local.js) if the lookup column is missing or empty.
+ * Returns the participating agency list from the Lookups sheet. If the list is
+ * missing or empty this returns an empty list rather than built-in names, so
+ * trips can't go to agencies NKADD has removed.
  * @returns {string[]}
  */
 function nkaddGetAgencies() {
-  return nkaddGetLookupValues("lookupAgencies", nkaddAgencies)
+  return nkaddGetLookupValues("lookupAgencies", [])
 }
 
 /**

@@ -19,7 +19,7 @@
  *
  * ---
  *
- * **NKADD regional coordination demo.**
+ * **NKADD regional coordination.**
  *
  * This instance is owned by the NKADD ADRC and shared with partner agencies
  * (Proudworks and others). It supports the "Split Round Trip (Model A)"
@@ -57,7 +57,7 @@
  */
 
 // ---------------------------------------------------------------------------
-// NKADD demo configuration
+// NKADD configuration
 //
 // These constants live in this file (rather than a separate one) because
 // `localColumns` and `localNamedRanges` below reference them at load time, and
@@ -75,7 +75,7 @@ const nkaddActivitySheetName = "Trip Activity"
  * on the trip board. Each cell is `email:agency`, e.g. `dispatch@ocpt.org:OCPT`.
  * Use several cells to give someone several agencies, and
  * `nkaddAllAgenciesValue` as the agency for NKADD staff. Added, seeded, and
- * protected by `setUpNkaddDemo()` (nkadd_setup_local.js).
+ * protected by `nkaddSetUpCoordination()` (nkadd_setup_local.js).
  * @type {string}
  */
 const nkaddUserAgencyHeaderName = "User:Agency"
@@ -133,9 +133,10 @@ const nkaddStatusOffered = "Offered"
 const nkaddStatusDeclined = "Declined"
 
 /**
- * Agencies that trips can be offered to, drawn from the ConOps participating
- * provider list. Written to the Lookups sheet by `setUpNkaddDemo()`; edit the
- * Lookups sheet directly to change the live list without redeploying code.
+ * Starting list of agencies, drawn from the ConOps participating provider list.
+ * `nkaddSetUpCoordination()` writes it to the Lookups sheet if the Agencies
+ * column there is empty. After that only the Lookups sheet counts, so edit the
+ * list there; this one is never used in its place.
  * @type {string[]}
  */
 const nkaddAgencies = [

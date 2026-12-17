@@ -1,9 +1,9 @@
 /**
- * @fileoverview One-time setup for the NKADD regional coordination demo.
+ * @fileoverview One-time setup for the NKADD coordination workflow.
  *
  * The core RideSheet build routines (`repairSheets()`, `rebuildAllMetadata()`)
  * repair sheets that already exist — they do not create missing sheets or
- * columns. `setUpNkaddDemo()` fills that gap for the coordination workflow by:
+ * columns. `nkaddSetUpCoordination()` fills that gap for the coordination workflow by:
  *
  * 1. Adding the `"Trip Statuses"`, `"Agencies"`, and `"User:Agency"` lookup
  *    columns. The first two are seeded from `nkaddTripStatuses` /
@@ -30,7 +30,7 @@
  * Creates and repairs everything the NKADD coordination workflow needs.
  * Exposed on the "NKADD Coordination" menu (see `build_local.js`).
  */
-function setUpNkaddDemo() {
+function nkaddSetUpCoordination() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet()
     const ui = safeGetUi()
@@ -71,7 +71,7 @@ function setUpNkaddDemo() {
     const summary = changes.length
       ? changes.join("\n")
       : "Everything was already in place."
-    log("NKADD demo setup", summary)
+    log("NKADD coordination setup", summary)
     if (ui) {
       ui.alert("NKADD Coordination Setup", `Setup complete.\n\n${summary}`, ui.ButtonSet.OK)
     }

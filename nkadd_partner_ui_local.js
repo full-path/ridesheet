@@ -1,8 +1,8 @@
 /**
  * @fileoverview Server side of the partner-agency trip board dialog.
  *
- * The trip board is the interface a partner agency (Proudworks, in the ConOps
- * 5.1 demo) uses instead of reading the Trips sheet directly. It is opened with
+ * The trip board is the interface a partner agency (such as Proudworks or
+ * OCPT) uses instead of reading the Trips sheet directly. It is opened with
  * `SpreadsheetApp.getUi().showModalDialog()` and rendered by
  * `nkadd_trip_board_local.html`. (The view and its server code cannot share a base
  * name: Apps Script file names must be unique across file types.) It gives an
@@ -393,6 +393,12 @@ function nkaddGetUserAccess() {
     return access
   }
   const knownAgencies = nkaddGetAgencies()
+  if (!knownAgencies.length) {
+    access.errors.push(
+      "The Agencies list on the Lookups sheet is empty or couldn't be read. Ask NKADD to check the Agencies column."
+    )
+    return access
+  }
   const granted = new Set()
   getInBoundsRange(range).getValues().flat().forEach(entry => {
     const text = (entry || "").toString()

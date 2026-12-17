@@ -46,12 +46,15 @@ if the release damages it.
 scripts/clasp-env.sh production push
 ```
 
-You'll be shown the commit and asked to type `production`.
+You'll be shown the commit and asked to type `production`. The demo data file
+(`nkadd_demo_data_local.js`) is left out, so production has no "Load ConOps 5.1
+demo trips" menu item.
 
 ## 5. Check production
 
 - [ ] Open the trip board in production and confirm it loads. Don't accept or
       decline live trips just to test.
+- [ ] Confirm the NKADD Coordination menu has no demo trips item.
 - [ ] Watch the Executions page for errors over the next few hours.
 
 ## Rolling back
