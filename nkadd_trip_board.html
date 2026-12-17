@@ -914,6 +914,24 @@
       runner[name].apply(runner, args);
     }
 
+    // The server enforces both limits below; checking here first means a long
+    // reason isn't lost and no one waits on a request that will be refused.
+
+    function askReason(question) {
+      var reason = window.prompt(question, '');
+      while (reason !== null && reason.trim().length > board.maxTextLength) {
+        reason = window.prompt('That is ' + reason.trim().length + ' characters. Please shorten it to ' +
+                               board.maxTextLength + '.', reason);
+      }
+      return reason;
+    }
+
+    function tooManySelected(ids) {
+      if (ids.length <= board.maxBulkTrips) return false;
+      toast('Select up to ' + board.maxBulkTrips + ' trips at a time.', true);
+      return true;
+    }
+
     el('list').addEventListener('click', function (event) {
       var target = event.target.closest('[data-act]');
       if (!target) return;
@@ -925,7 +943,7 @@
       if (act === 'accept') {
         runAction('nkaddUiClaim', [id, board.agency, null]);
       } else if (act === 'decline') {
-        var reason = window.prompt('Optional: why is ' + board.agency + ' passing on this trip?', '');
+        var reason = askReason('Optional: why is ' + board.agency + ' passing on this trip?');
         if (reason === null) return;
         runAction('nkaddUiDecline', [id, board.agency, reason]);
       } else if (act === 'return') {
@@ -951,6 +969,7 @@
     el('accept-selected').addEventListener('click', function () {
       var ids = selectedTrips().map(function (trip) { return trip.id; });
       if (!ids.length) return;
+      if (tooManySelected(ids)) return;
       if (!window.confirm('Accept ' + ids.length + ' trip' + (ids.length === 1 ? '' : 's') +
                           ' for ' + board.agency + '?')) return;
       runAction('nkaddUiClaimMany', [ids, board.agency]);
@@ -959,8 +978,9 @@
     el('decline-selected').addEventListener('click', function () {
       var ids = selectedTrips().map(function (trip) { return trip.id; });
       if (!ids.length) return;
-      var reason = window.prompt('Declining ' + ids.length + ' trip' + (ids.length === 1 ? '' : 's') +
-                                 '. Optional: why is ' + board.agency + ' passing on them?', '');
+      if (tooManySelected(ids)) return;
+      var reason = askReason('Declining ' + ids.length + ' trip' + (ids.length === 1 ? '' : 's') +
+                             '. Optional: why is ' + board.agency + ' passing on them?');
       if (reason === null) return;
       runAction('nkaddUiDeclineMany', [ids, board.agency, reason]);
     });

@@ -158,7 +158,7 @@ function nkaddGetBoardData(agency) {
     const claimedRows = getRangeValuesAsTable(claimedSheet.getDataRange(), {includeFormulaValues: false})
       .filter(row => isCompleteTrip(row))
 
-    // The same rules nkaddClaimTrip and nkaddDeclineTrip enforce on the server.
+    // The same rules nkaddClaimTrip_ and nkaddDeclineTrip_ enforce on the server.
     // With no agency selected, every list is empty.
     const offered = tripRows.filter(row => selectedAgency && nkaddIsOfferedTo(row, selectedAgency))
     const open = tripRows.filter(row => selectedAgency && nkaddIsOpenTo(row, selectedAgency))
@@ -173,6 +173,8 @@ function nkaddGetBoardData(agency) {
       canAct: access.agencies.includes(selectedAgency),
       accessErrors: access.errors,
       userEmail: access.email,
+      maxTextLength: nkaddMaxTextLength,
+      maxBulkTrips: nkaddMaxBulkTrips,
       tripResults: nkaddGetTripResults(),
       exportFields: exportFields,
       settings: settings,
@@ -461,7 +463,7 @@ function nkaddUiAct(requestedAgency, action) {
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiClaim(tripId, agency, notes) {
-  return nkaddUiAct(agency, actingAgency => nkaddClaimTrip(tripId, actingAgency, notes))
+  return nkaddUiAct(agency, actingAgency => nkaddClaimTrip_(tripId, actingAgency, notes))
 }
 
 /**
@@ -472,7 +474,7 @@ function nkaddUiClaim(tripId, agency, notes) {
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiDecline(tripId, agency, reason) {
-  return nkaddUiAct(agency, actingAgency => nkaddDeclineTrip(tripId, actingAgency, reason))
+  return nkaddUiAct(agency, actingAgency => nkaddDeclineTrip_(tripId, actingAgency, reason))
 }
 
 /**
@@ -485,7 +487,7 @@ function nkaddUiDecline(tripId, agency, reason) {
  */
 function nkaddUiClaimMany(tripIds, agency) {
   return nkaddUiAct(agency, actingAgency =>
-    nkaddRunForEach(tripIds, tripId => nkaddClaimTrip(tripId, actingAgency, null), "claimed")
+    nkaddRunForEach(tripIds, tripId => nkaddClaimTrip_(tripId, actingAgency, null), "claimed")
   )
 }
 
@@ -499,21 +501,31 @@ function nkaddUiClaimMany(tripIds, agency) {
  */
 function nkaddUiDeclineMany(tripIds, agency, reason) {
   return nkaddUiAct(agency, actingAgency =>
-    nkaddRunForEach(tripIds, tripId => nkaddDeclineTrip(tripId, actingAgency, reason), "declined")
+    nkaddRunForEach(tripIds, tripId => nkaddDeclineTrip_(tripId, actingAgency, reason), "declined")
   )
 }
 
 /**
  * Applies a per-trip action to each ID and rolls the individual results up
- * into one `{ok, message}` for the dialog's toast.
+ * into one `{ok, message}` for the dialog's toast. The whole list is refused if
+ * any ID is invalid or there are more than `nkaddMaxBulkTrips`.
  * @param {string[]} tripIds - Trip IDs to act on.
  * @param {function(string): {ok: boolean, message: string}} action - The per-trip action.
  * @param {string} verb - Past-tense verb for the summary message ("claimed", "declined").
  * @returns {{ok: boolean, message: string}}
  */
 function nkaddRunForEach(tripIds, action, verb) {
-  const ids = Array.isArray(tripIds) ? tripIds : []
+  const ids = Array.isArray(tripIds) ? [...new Set(tripIds)] : []
   if (!ids.length) return {ok: false, message: "No trips were selected."}
+  if (!ids.every(nkaddIsTripId)) {
+    return {ok: false, message: "That selection isn't valid, so nothing was changed. Refresh and try again."}
+  }
+  if (ids.length > nkaddMaxBulkTrips) {
+    return {
+      ok: false,
+      message: `${ids.length} trips is too many at once, so nothing was changed. Select up to ${nkaddMaxBulkTrips}.`,
+    }
+  }
   const failures = ids.map(tripId => ({tripId, result: action(tripId)})).filter(r => !r.result.ok)
   const succeeded = ids.length - failures.length
   const count = n => `${n} trip${n === 1 ? "" : "s"}`
@@ -532,7 +544,7 @@ function nkaddRunForEach(tripIds, action, verb) {
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiReturn(tripId, agency) {
-  return nkaddUiAct(agency, actingAgency => nkaddReturnTrip(tripId, actingAgency))
+  return nkaddUiAct(agency, actingAgency => nkaddReturnTrip_(tripId, actingAgency))
 }
 
 /**
@@ -545,7 +557,7 @@ function nkaddUiReturn(tripId, agency) {
  */
 function nkaddUiReportResults(tripId, agency, tripResult) {
   return nkaddUiAct(agency, actingAgency =>
-    nkaddReportResults(tripId, actingAgency, {"Trip Result": tripResult})
+    nkaddReportResults_(tripId, actingAgency, {"Trip Result": tripResult})
   )
 }
 
