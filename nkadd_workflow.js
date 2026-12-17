@@ -401,6 +401,14 @@ function nkaddOfferSelectedTrips() {
     const ss = SpreadsheetApp.getActiveSpreadsheet()
     const ui = safeGetUi()
     const sheet = ss.getActiveSheet()
+    if (!nkaddGetUserAccess().isStaff) {
+      ss.toast(
+        `Only NKADD staff can offer trips: people listed as "email:${nkaddAllAgenciesValue}" ` +
+          `in the ${nkaddUserAgencyHeaderName} column on the Lookups sheet.`,
+        "Nothing offered", 10
+      )
+      return
+    }
     if (sheet.getName() !== "Trips") {
       ss.toast("Select the trips to offer on the Trips sheet first.", "Nothing offered", 8)
       return

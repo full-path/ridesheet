@@ -22,6 +22,12 @@
  * on each trip, so changing format options re-renders instantly without a
  * server round trip.
  *
+ * **Who can act for which agency.** The signed-in user's Google account is
+ * looked up in the Lookups sheet's User:Agency column (`nkaddGetUserAccess`).
+ * The board only offers the agencies listed there for them, and every action
+ * re-checks the agency on the server (`nkaddUiAct`), since anything sent from
+ * the browser can be altered.
+ *
  * **Settings storage.** Dialog preferences live in *user* properties, not
  * document properties: `purgeOldDocumentProperties()` deletes any document
  * property that is not declared in `defaultDocumentProperties` (constants.js),
@@ -106,16 +112,25 @@ function showPartnerTripBoard() {
  *   or `"Declined"`, no agency assigned, and this agency has not already passed.
  * - `claimed` — on the Claimed Trips sheet and held by this agency.
  *
+ * The board only ever shows an agency the signed-in user may act for (see
+ * `nkaddGetUserAccess`). A requested agency they can't act for falls back to
+ * their first one rather than failing, since it is usually a stale saved
+ * preference.
+ *
  * @param {string} [agency] - The agency to build the board for. Defaults to the
  *   agency saved in the viewer's settings.
- * @returns {Object} Board data. `trips` in each list are plain JSON-safe objects.
+ * @returns {Object} Board data. `trips` in each list are plain JSON-safe
+ *   objects. On failure, `{error, errorTitle?}` instead.
  */
 function nkaddGetBoardData(agency) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet()
+    const access = nkaddGetUserAccess()
+    if (access.error) return {error: access.error, errorTitle: "You can't use the trip board yet"}
     const settings = nkaddGetUiSettings()
-    const agencies = nkaddGetAgencies()
-    const selectedAgency = agency || settings.agency || agencies[0]
+    const agencies = access.agencies
+    const preferred = agency || settings.agency
+    const selectedAgency = agencies.includes(preferred) ? preferred : agencies[0]
 
     const tripsSheet = ss.getSheetByName("Trips")
     const claimedSheet = ss.getSheetByName(nkaddClaimedSheetName)
@@ -148,6 +163,7 @@ function nkaddGetBoardData(agency) {
     return {
       agency: selectedAgency,
       agencies: agencies,
+      userEmail: access.email,
       tripResults: nkaddGetTripResults(),
       exportFields: exportFields,
       settings: settings,
@@ -329,6 +345,90 @@ function nkaddHasDeclined(declinedBy, agency) {
 }
 
 // ---------------------------------------------------------------------------
+// Who may act for which agency
+// ---------------------------------------------------------------------------
+
+/**
+ * Works out which agencies the signed-in user may act for, from the
+ * `email:agency` cells of the Lookups sheet's User:Agency column. The text is
+ * split at the first colon. Entries whose agency isn't on the Agencies lookup
+ * are ignored; `nkaddAllAgenciesValue` grants every agency and marks the user
+ * as NKADD staff.
+ *
+ * The email comes from `Session.getActiveUser()`, which needs the
+ * `userinfo.email` scope and is only available once the user has authorized
+ * the script. That's always true for the trip board and menu items, but not
+ * for simple `onEdit` triggers, so those can't use this.
+ * @returns {{email: string, agencies: string[], isStaff: boolean, error?: string}}
+ *   `agencies` is in Agencies-lookup order. `error` is set, and `agencies` is
+ *   empty, when the user can't act for any agency.
+ */
+function nkaddGetUserAccess() {
+  const email = (Session.getActiveUser().getEmail() || "").trim().toLowerCase()
+  const access = {email: email, agencies: [], isStaff: false}
+  if (!email) {
+    access.error = "Google didn't tell the trip board which account you're signed in with. " +
+      "Close the board, make sure you're signed in to the Google account NKADD gave access to, and open it again."
+    return access
+  }
+  const range = SpreadsheetApp.getActiveSpreadsheet().getRangeByName("lookupUserAgencies")
+  if (!range) {
+    access.error = `The Lookups sheet has no "${nkaddUserAgencyHeaderName}" column yet. ` +
+      'Ask NKADD to run "NKADD Coordination → Set up coordination sheets".'
+    return access
+  }
+  const knownAgencies = nkaddGetAgencies()
+  const granted = new Set()
+  getInBoundsRange(range).getValues().flat().forEach(entry => {
+    const text = (entry || "").toString()
+    const colon = text.indexOf(":")
+    if (colon < 0 || text.slice(0, colon).trim().toLowerCase() !== email) return
+    const agency = text.slice(colon + 1).trim()
+    if (agency === nkaddAllAgenciesValue) {
+      access.isStaff = true
+      knownAgencies.forEach(name => granted.add(name))
+    } else if (knownAgencies.includes(agency)) {
+      granted.add(agency)
+    }
+  })
+  access.agencies = knownAgencies.filter(name => granted.has(name))
+  if (!access.agencies.length) {
+    access.error = `Your Google account (${email}) isn't linked to an agency yet. ` +
+      `Ask NKADD to add "${email}:<your agency>" to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet.`
+  }
+  return access
+}
+
+/**
+ * Runs a dialog action for `requestedAgency`, but only if the signed-in user
+ * may act for it. The agency always comes from the browser, so it is treated
+ * as a request to check, never as fact.
+ * @param {string} requestedAgency - The agency the dialog is acting for.
+ * @param {function(string): {ok: boolean, message: string}} action - Called
+ *   with the checked agency.
+ * @returns {Object} `{ok, message, board}`, with fresh board data either way.
+ */
+function nkaddUiAct(requestedAgency, action) {
+  try {
+    const access = nkaddGetUserAccess()
+    if (access.error) return {ok: false, message: access.error, board: nkaddGetBoardData(null)}
+    if (!access.agencies.includes(requestedAgency)) {
+      return {
+        ok: false,
+        message: `You aren't set up to act for ${requestedAgency || "that agency"}, so nothing was changed. ` +
+          `Ask NKADD to add you to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet if you should be.`,
+        board: nkaddGetBoardData(null),
+      }
+    }
+    return {...action(requestedAgency), board: nkaddGetBoardData(requestedAgency)}
+  } catch(e) {
+    logError(e)
+    return {ok: false, message: "Something went wrong. Refresh to check where your trips are now. " +
+      "If this keeps happening, let NKADD know."}
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Actions invoked from the dialog via google.script.run
 // ---------------------------------------------------------------------------
 
@@ -336,25 +436,23 @@ function nkaddHasDeclined(declinedBy, agency) {
  * Claims a trip for an agency, then returns fresh board data so the dialog can
  * re-render in a single round trip.
  * @param {string} tripId - The Trip ID to claim.
- * @param {string} agency - The claiming agency.
+ * @param {string} agency - The claiming agency; checked by `nkaddUiAct`.
  * @param {string} [notes] - Optional note from the claiming agency.
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiClaim(tripId, agency, notes) {
-  const result = nkaddClaimTrip(tripId, agency, notes)
-  return {...result, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency => nkaddClaimTrip(tripId, actingAgency, notes))
 }
 
 /**
  * Declines a trip on an agency's behalf and returns fresh board data.
  * @param {string} tripId - The Trip ID being declined.
- * @param {string} agency - The declining agency.
+ * @param {string} agency - The declining agency; checked by `nkaddUiAct`.
  * @param {string} [reason] - Optional reason, appended to the trip's Notes.
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiDecline(tripId, agency, reason) {
-  const result = nkaddDeclineTrip(tripId, agency, reason)
-  return {...result, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency => nkaddDeclineTrip(tripId, actingAgency, reason))
 }
 
 /**
@@ -362,25 +460,27 @@ function nkaddUiDecline(tripId, agency, reason) {
  * data. Trips are processed one at a time so a single failure (say, a trip
  * another agency grabbed first) does not stop the rest.
  * @param {string[]} tripIds - The Trip IDs to claim.
- * @param {string} agency - The claiming agency.
+ * @param {string} agency - The claiming agency; checked by `nkaddUiAct`.
  * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
  */
 function nkaddUiClaimMany(tripIds, agency) {
-  const summary = nkaddRunForEach(tripIds, tripId => nkaddClaimTrip(tripId, agency, null), "claimed")
-  return {...summary, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency =>
+    nkaddRunForEach(tripIds, tripId => nkaddClaimTrip(tripId, actingAgency, null), "claimed")
+  )
 }
 
 /**
  * Declines several trips on an agency's behalf in one call and returns fresh
  * board data.
  * @param {string[]} tripIds - The Trip IDs being declined.
- * @param {string} agency - The declining agency.
+ * @param {string} agency - The declining agency; checked by `nkaddUiAct`.
  * @param {string} [reason] - Optional reason, appended to each trip's Notes.
  * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
  */
 function nkaddUiDeclineMany(tripIds, agency, reason) {
-  const summary = nkaddRunForEach(tripIds, tripId => nkaddDeclineTrip(tripId, agency, reason), "declined")
-  return {...summary, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency =>
+    nkaddRunForEach(tripIds, tripId => nkaddDeclineTrip(tripId, actingAgency, reason), "declined")
+  )
 }
 
 /**
@@ -408,25 +508,25 @@ function nkaddRunForEach(tripIds, action, verb) {
 /**
  * Gives a claimed trip back to the pool and returns fresh board data.
  * @param {string} tripId - The Trip ID being returned.
- * @param {string} agency - The agency returning the trip.
+ * @param {string} agency - The agency returning the trip; checked by `nkaddUiAct`.
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiReturn(tripId, agency) {
-  const result = nkaddReturnTrip(tripId, agency)
-  return {...result, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency => nkaddReturnTrip(tripId, actingAgency))
 }
 
 /**
  * Records a trip result for a claimed trip, archiving it, and returns fresh
  * board data.
  * @param {string} tripId - The Trip ID being reported on.
- * @param {string} agency - The reporting agency.
+ * @param {string} agency - The reporting agency; checked by `nkaddUiAct`.
  * @param {string} tripResult - The trip result value.
  * @returns {Object} `{ok, message, board}`.
  */
 function nkaddUiReportResults(tripId, agency, tripResult) {
-  const result = nkaddReportResults(tripId, agency, {"Trip Result": tripResult})
-  return {...result, board: nkaddGetBoardData(agency)}
+  return nkaddUiAct(agency, actingAgency =>
+    nkaddReportResults(tripId, actingAgency, {"Trip Result": tripResult})
+  )
 }
 
 // ---------------------------------------------------------------------------

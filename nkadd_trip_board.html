@@ -518,8 +518,9 @@
   <div id="app">
     <header>
       <div class="header-row">
-        <label for="agency">Viewing as</label>
+        <label for="agency">Acting for</label>
         <select id="agency"></select>
+        <span class="hint" id="signed-in"></span>
         <span class="spacer"></span>
         <button class="btn quiet" id="refresh" title="Reload trips from the spreadsheet">Refresh</button>
         <button class="btn quiet" id="toggle-panel">Show copy panel</button>
@@ -718,8 +719,9 @@
       setBusy(false);
       loadFailed = false;
       if (!data || data.error) {
-        el('list').innerHTML = '<div class="empty"><strong>Setup needed</strong>' +
-          esc(data && data.error ? data.error : 'No data returned.') + '</div>';
+        el('list').innerHTML = '<div class="empty"><strong>' +
+          esc(data && data.errorTitle ? data.errorTitle : 'Setup needed') + '</strong>' +
+          '<div class="help">' + esc(data && data.error ? data.error : 'No data returned.') + '</div></div>';
         return;
       }
       board = data;
@@ -738,11 +740,15 @@
     // ---- header -----------------------------------------------------------
 
     function renderAgencies() {
+      // board.agencies holds only the agencies this person may act for; the
+      // server checks the agency again on every action.
       var select = el('agency');
       select.innerHTML = board.agencies.map(function (name) {
         return '<option value="' + esc(name) + '"' +
           (name === board.agency ? ' selected' : '') + '>' + esc(name) + '</option>';
       }).join('');
+      select.disabled = board.agencies.length < 2;
+      el('signed-in').textContent = board.userEmail ? 'Signed in as ' + board.userEmail : '';
     }
 
     function renderCounts() {

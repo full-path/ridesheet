@@ -68,6 +68,19 @@
 const nkaddClaimedSheetName = "Claimed Trips"
 
 /**
+ * Header of the Lookups column that says which agency each person may act for
+ * on the trip board. Each cell is `email:agency`, e.g. `dispatch@ocpt.org:OCPT`.
+ * Use several cells to give someone several agencies, and
+ * `nkaddAllAgenciesValue` as the agency for NKADD staff. Added, seeded, and
+ * protected by `setUpNkaddDemo()` (nkadd_setup.js).
+ * @type {string}
+ */
+const nkaddUserAgencyHeaderName = "User:Agency"
+
+/** @type {string} Agency part of a User:Agency entry that lets someone act for every agency (NKADD staff). */
+const nkaddAllAgenciesValue = "All agencies"
+
+/**
  * Every value the `"Status"` column can hold, in workflow order.
  *
  * Status tracks the **coordination state** of a trip — who owes the next
@@ -138,6 +151,10 @@ const localNamedRanges = {
   "lookupAgencies": {
     "sheetName": "Lookups",
     "headerName": "Agencies"
+  },
+  "lookupUserAgencies": {
+    "sheetName": "Lookups",
+    "headerName": nkaddUserAgencyHeaderName
   },
   // Cell triggers must be prefixed "localCode" so `callLocalCellTriggers()`
   // picks them up; the numeric suffix is stripped to find the handler key.
@@ -353,5 +370,13 @@ const localColumns = {
   "Lookups": {
     "Trip Statuses": {},
     "Agencies": {},
+    [nkaddUserAgencyHeaderName]: {
+      dataValidation: {
+        criteriaType: "TEXT_CONTAINS",
+        args: [":"],
+        allowInvalid: false,
+        helpText: "Enter email:agency, e.g. dispatch@ocpt.org:OCPT (or email:All agencies for NKADD staff).",
+      },
+    },
   },
 }

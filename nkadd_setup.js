@@ -5,8 +5,10 @@
  * repair sheets that already exist — they do not create missing sheets or
  * columns. `setUpNkaddDemo()` fills that gap for the coordination workflow by:
  *
- * 1. Adding the `"Trip Statuses"` and `"Agencies"` lookup columns and seeding
- *    them from `nkaddTripStatuses` / `nkaddAgencies` (constants_local.js).
+ * 1. Adding the `"Trip Statuses"`, `"Agencies"`, and `"User:Agency"` lookup
+ *    columns. The first two are seeded from `nkaddTripStatuses` /
+ *    `nkaddAgencies` (constants_local.js); User:Agency is seeded with the
+ *    person running setup as NKADD staff, and protected.
  * 2. Adding `"Status"`, `"Agency"`, and `"Declined By"` to the Trips sheet and
  *    `"Status"` / `"Agency"` to Trip Archive.
  * 3. Creating the `"Claimed Trips"` sheet with the header row defined in
@@ -39,9 +41,10 @@ function setUpNkaddDemo() {
       if (ui) ui.alert("The Lookups sheet is missing. Run RideSheet's normal setup first.")
       return
     }
-    changes = changes.concat(nkaddAddMissingColumns(lookupsSheet, ["Trip Statuses", "Agencies"]))
+    changes = changes.concat(nkaddAddMissingColumns(lookupsSheet, ["Trip Statuses", "Agencies", nkaddUserAgencyHeaderName]))
     changes = changes.concat(nkaddSeedLookupColumn(lookupsSheet, "Trip Statuses", nkaddTripStatuses))
     changes = changes.concat(nkaddSeedLookupColumn(lookupsSheet, "Agencies", nkaddAgencies))
+    changes = changes.concat(nkaddSetUpUserAgencyColumn(lookupsSheet))
 
     // 2. Coordination columns on the sheets that already exist.
     changes = changes.concat(nkaddAddMissingColumns(ss.getSheetByName("Trips"), ["Status", "Agency", "Declined By"]))
@@ -147,4 +150,43 @@ function nkaddCreateClaimedSheet() {
   sheet.getRange(1, 1, 1, configuredColumns.length).setValues([configuredColumns]).setFontWeight("bold")
   sheet.setFrozenRows(1)
   return [`Created the "${nkaddClaimedSheetName}" sheet with ${pluralize(configuredColumns.length, "column")}.`]
+}
+
+/**
+ * Seeds the User:Agency lookup column with the person running setup as
+ * `email:All agencies`, so they aren't locked out of the trip board, and
+ * protects the column so only they and the spreadsheet owner can edit it. It
+ * decides who may act for which agency, while the rest of Lookups stays
+ * editable. Protection is not a hard boundary, though: anyone with edit access
+ * to the spreadsheet can also open its Apps Script project.
+ *
+ * Existing entries and an existing protection are left alone.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} lookupsSheet - The Lookups sheet.
+ * @returns {string[]} Human-readable descriptions of what was changed.
+ */
+function nkaddSetUpUserAgencyColumn(lookupsSheet) {
+  const columnPosition = getSheetHeaderNames(lookupsSheet, {forceRefresh: true}).indexOf(nkaddUserAgencyHeaderName) + 1
+  if (!columnPosition) return []
+  let changes = []
+  const email = Session.getActiveUser().getEmail()
+  if (email) {
+    changes = changes.concat(
+      nkaddSeedLookupColumn(lookupsSheet, nkaddUserAgencyHeaderName, [`${email}:${nkaddAllAgenciesValue}`])
+    )
+  }
+
+  const description = "Who may act for which agency on the trip board"
+  const alreadyProtected = lookupsSheet.getProtections(SpreadsheetApp.ProtectionType.RANGE)
+    .some(protection => protection.getDescription() === description)
+  if (!alreadyProtected) {
+    // A whole-column range ("C:C"), so rows added later are covered too.
+    const columnLetter = lookupsSheet.getRange(1, columnPosition).getA1Notation().replace(/\d+/, "")
+    const protection = lookupsSheet.getRange(`${columnLetter}:${columnLetter}`)
+      .protect().setDescription(description)
+    protection.addEditor(Session.getEffectiveUser())
+    protection.removeEditors(protection.getEditors())
+    if (protection.canDomainEdit()) protection.setDomainEdit(false)
+    changes.push(`Protected Lookups!${nkaddUserAgencyHeaderName} so only you and the spreadsheet owner can edit it.`)
+  }
+  return changes
 }
