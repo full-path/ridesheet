@@ -24,9 +24,11 @@
  *
  * **Who can act for which agency.** The signed-in user's Google account is
  * looked up in the Lookups sheet's User:Agency column (`nkaddGetUserAccess`).
- * The board only offers the agencies listed there for them, and every action
- * re-checks the agency on the server (`nkaddUiAct`), since anything sent from
- * the browser can be altered.
+ * Anyone can view the board as any agency, but only act for the agencies listed
+ * there for them. Every action re-checks that on the server (`nkaddUiAct`),
+ * since anything sent from the browser can be altered. Problems with a user's
+ * entries never block the board: it opens with no agency chosen and says what
+ * is wrong.
  *
  * **Settings storage.** Dialog preferences live in *user* properties, not
  * document properties: `purgeOldDocumentProperties()` deletes any document
@@ -112,25 +114,29 @@ function showPartnerTripBoard() {
  *   or `"Declined"`, no agency assigned, and this agency has not already passed.
  * - `claimed` — on the Claimed Trips sheet and held by this agency.
  *
- * The board only ever shows an agency the signed-in user may act for (see
- * `nkaddGetUserAccess`). A requested agency they can't act for falls back to
- * their first one rather than failing, since it is usually a stale saved
- * preference.
+ * Any agency can be viewed; `canAct` says whether the signed-in user may also
+ * act for it (see `nkaddGetUserAccess`). With no agency requested, the board
+ * opens on one the user may act for. If there is any problem with their
+ * User:Agency entries, it opens with a blank agency and empty lists instead,
+ * and `accessErrors` says why.
  *
  * @param {string} [agency] - The agency to build the board for. Defaults to the
- *   agency saved in the viewer's settings.
+ *   saved agency if the viewer may act for it, otherwise their first one.
  * @returns {Object} Board data. `trips` in each list are plain JSON-safe
- *   objects. On failure, `{error, errorTitle?}` instead.
+ *   objects. On failure, `{error}` instead.
  */
 function nkaddGetBoardData(agency) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet()
     const access = nkaddGetUserAccess()
-    if (access.error) return {error: access.error, errorTitle: "You can't use the trip board yet"}
     const settings = nkaddGetUiSettings()
-    const agencies = access.agencies
-    const preferred = agency || settings.agency
-    const selectedAgency = agencies.includes(preferred) ? preferred : agencies[0]
+    const agencies = nkaddGetAgencies()
+    let selectedAgency = ""
+    if (agencies.includes(agency)) {
+      selectedAgency = agency
+    } else if (!access.errors.length) {
+      selectedAgency = access.agencies.includes(settings.agency) ? settings.agency : access.agencies[0]
+    }
 
     const tripsSheet = ss.getSheetByName("Trips")
     const claimedSheet = ss.getSheetByName(nkaddClaimedSheetName)
@@ -153,16 +159,19 @@ function nkaddGetBoardData(agency) {
       .filter(row => isCompleteTrip(row))
 
     // The same rules nkaddClaimTrip and nkaddDeclineTrip enforce on the server.
-    const offered = tripRows.filter(row => nkaddIsOfferedTo(row, selectedAgency))
-    const open = tripRows.filter(row => nkaddIsOpenTo(row, selectedAgency))
+    // With no agency selected, every list is empty.
+    const offered = tripRows.filter(row => selectedAgency && nkaddIsOfferedTo(row, selectedAgency))
+    const open = tripRows.filter(row => selectedAgency && nkaddIsOpenTo(row, selectedAgency))
     const claimed = claimedRows.filter(row =>
-      row["Agency"] === selectedAgency && !row["Trip Result"]
+      selectedAgency && row["Agency"] === selectedAgency && !row["Trip Result"]
     )
 
     const exportFields = nkaddGetExportFields([tripsSheet, claimedSheet])
     return {
       agency: selectedAgency,
       agencies: agencies,
+      canAct: access.agencies.includes(selectedAgency),
+      accessErrors: access.errors,
       userEmail: access.email,
       tripResults: nkaddGetTripResults(),
       exportFields: exportFields,
@@ -351,30 +360,34 @@ function nkaddHasDeclined(declinedBy, agency) {
 /**
  * Works out which agencies the signed-in user may act for, from the
  * `email:agency` cells of the Lookups sheet's User:Agency column. The text is
- * split at the first colon. Entries whose agency isn't on the Agencies lookup
- * are ignored; `nkaddAllAgenciesValue` grants every agency and marks the user
- * as NKADD staff.
+ * split at the first colon. An entry whose agency isn't on the Agencies lookup
+ * grants nothing and is reported in `errors`; `nkaddAllAgenciesValue` grants
+ * every agency and marks the user as NKADD staff.
  *
  * The email comes from `Session.getActiveUser()`, which needs the
  * `userinfo.email` scope and is only available once the user has authorized
  * the script. That's always true for the trip board and menu items, but not
  * for simple `onEdit` triggers, so those can't use this.
- * @returns {{email: string, agencies: string[], isStaff: boolean, error?: string}}
- *   `agencies` is in Agencies-lookup order. `error` is set, and `agencies` is
- *   empty, when the user can't act for any agency.
+ * @returns {{email: string, agencies: string[], isStaff: boolean, errors: string[]}}
+ *   `agencies` is in Agencies-lookup order. `errors` holds a message for each
+ *   problem found, and always has at least one when `agencies` is empty.
  */
 function nkaddGetUserAccess() {
   const email = (Session.getActiveUser().getEmail() || "").trim().toLowerCase()
-  const access = {email: email, agencies: [], isStaff: false}
+  const access = {email: email, agencies: [], isStaff: false, errors: []}
   if (!email) {
-    access.error = "Google didn't tell the trip board which account you're signed in with. " +
-      "Close the board, make sure you're signed in to the Google account NKADD gave access to, and open it again."
+    access.errors.push(
+      "Google didn't tell the trip board which account you're signed in with. " +
+        "Close the board, make sure you're signed in to the Google account NKADD gave access to, and open it again."
+    )
     return access
   }
   const range = SpreadsheetApp.getActiveSpreadsheet().getRangeByName("lookupUserAgencies")
   if (!range) {
-    access.error = `The Lookups sheet has no "${nkaddUserAgencyHeaderName}" column yet. ` +
-      'Ask NKADD to run "NKADD Coordination → Set up coordination sheets".'
+    access.errors.push(
+      `The Lookups sheet has no "${nkaddUserAgencyHeaderName}" column yet. ` +
+        'Ask NKADD to run "NKADD Coordination → Set up coordination sheets".'
+    )
     return access
   }
   const knownAgencies = nkaddGetAgencies()
@@ -389,12 +402,20 @@ function nkaddGetUserAccess() {
       knownAgencies.forEach(name => granted.add(name))
     } else if (knownAgencies.includes(agency)) {
       granted.add(agency)
+    } else {
+      access.errors.push(
+        `Your entry "${text.trim()}" in the ${nkaddUserAgencyHeaderName} column on the Lookups sheet ` +
+          `${agency ? `names "${agency}", which isn't on the Agencies list` : "doesn't name an agency"}. ` +
+          "Ask NKADD to correct it."
+      )
     }
   })
   access.agencies = knownAgencies.filter(name => granted.has(name))
-  if (!access.agencies.length) {
-    access.error = `Your Google account (${email}) isn't linked to an agency yet. ` +
-      `Ask NKADD to add "${email}:<your agency>" to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet.`
+  if (!access.agencies.length && !access.errors.length) {
+    access.errors.push(
+      `Your Google account (${email}) isn't linked to an agency yet. ` +
+        `Ask NKADD to add "${email}:<your agency>" to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet.`
+    )
   }
   return access
 }
@@ -411,13 +432,12 @@ function nkaddGetUserAccess() {
 function nkaddUiAct(requestedAgency, action) {
   try {
     const access = nkaddGetUserAccess()
-    if (access.error) return {ok: false, message: access.error, board: nkaddGetBoardData(null)}
     if (!access.agencies.includes(requestedAgency)) {
       return {
         ok: false,
         message: `You aren't set up to act for ${requestedAgency || "that agency"}, so nothing was changed. ` +
           `Ask NKADD to add you to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet if you should be.`,
-        board: nkaddGetBoardData(null),
+        board: nkaddGetBoardData(requestedAgency),
       }
     }
     return {...action(requestedAgency), board: nkaddGetBoardData(requestedAgency)}

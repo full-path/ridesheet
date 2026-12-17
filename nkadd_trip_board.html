@@ -473,6 +473,7 @@
     #notice[hidden] { display: none; }
     #notice .notice-body { flex: 1; }
     #notice strong { display: block; color: var(--red); }
+    #notice-message { white-space: pre-line; }
 
     .details {
       margin-top: 6px;
@@ -518,7 +519,7 @@
   <div id="app">
     <header>
       <div class="header-row">
-        <label for="agency">Acting for</label>
+        <label for="agency">Viewing as</label>
         <select id="agency"></select>
         <span class="hint" id="signed-in"></span>
         <span class="spacer"></span>
@@ -719,8 +720,7 @@
       setBusy(false);
       loadFailed = false;
       if (!data || data.error) {
-        el('list').innerHTML = '<div class="empty"><strong>' +
-          esc(data && data.errorTitle ? data.errorTitle : 'Setup needed') + '</strong>' +
+        el('list').innerHTML = '<div class="empty"><strong>Setup needed</strong>' +
           '<div class="help">' + esc(data && data.error ? data.error : 'No data returned.') + '</div></div>';
         return;
       }
@@ -735,20 +735,27 @@
       renderList();
       renderBulkBar();
       renderCopyPanel();
+      if (board.accessErrors.length) {
+        showNotice('There is a problem with your agency setup',
+          board.accessErrors.join('\n') + '\nYou can still choose any agency above to view its trips.');
+      }
     }
 
     // ---- header -----------------------------------------------------------
 
     function renderAgencies() {
-      // board.agencies holds only the agencies this person may act for; the
-      // server checks the agency again on every action.
+      // Anyone can view any agency. board.canAct says whether this person may
+      // also act for it; the server checks that again on every action.
       var select = el('agency');
-      select.innerHTML = board.agencies.map(function (name) {
+      var blank = board.agency ? '' : '<option value="" selected>Choose an agency…</option>';
+      select.innerHTML = blank + board.agencies.map(function (name) {
         return '<option value="' + esc(name) + '"' +
           (name === board.agency ? ' selected' : '') + '>' + esc(name) + '</option>';
       }).join('');
-      select.disabled = board.agencies.length < 2;
-      el('signed-in').textContent = board.userEmail ? 'Signed in as ' + board.userEmail : '';
+      var status = [];
+      if (board.userEmail) status.push('Signed in as ' + board.userEmail);
+      if (board.agency && !board.canAct) status.push('View only');
+      el('signed-in').textContent = status.join(' · ');
     }
 
     function renderCounts() {
@@ -772,7 +779,8 @@
       var list = trips(activeList);
       var container = el('list');
       if (!list.length) {
-        var state = EMPTY_STATES[activeList];
+        var state = board.agency ? EMPTY_STATES[activeList]
+          : ['No agency selected', 'Choose an agency above to see its trips.'];
         container.innerHTML = '<div class="empty"><strong>' + esc(state[0]) + '</strong>' +
           esc(state[1]) + '</div>';
         return;
@@ -784,7 +792,7 @@
     function renderBulkBar() {
       var list = trips(activeList);
       var chosen = selectedTrips();
-      var canAct = activeList !== 'claimed';
+      var canAct = activeList !== 'claimed' && board.canAct;
       var allOn = list.length && list.every(function (trip) { return selected[trip.id]; });
       el('select-all').textContent = allOn ? 'Clear selection' : 'Select all';
       el('select-all').disabled = !list.length;
@@ -866,6 +874,7 @@
     }
 
     function actionsHtml(trip, isClaimed) {
+      if (!board.canAct) return '';
       if (isClaimed) {
         var options = (board.tripResults || []).map(function (result) {
           return '<option value="' + esc(result) + '">' + esc(result) + '</option>';
