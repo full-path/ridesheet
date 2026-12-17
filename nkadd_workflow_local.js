@@ -62,7 +62,7 @@ const nkaddRefreshAdvice = "Refresh to check where things stand now. If this kee
  * after timing it ("Time the trip board" in the testing spreadsheet).
  * @type {number}
  */
-const nkaddMaxBulkTrips = 10
+const nkaddMaxBulkTrips = 25
 
 // ---------------------------------------------------------------------------
 // onEdit triggers (wired up in on_edit_local.js)
@@ -848,7 +848,8 @@ function nkaddActOnTrips(sheetName, tripIds, getProblem, act, successMessage) {
  * @param {string} verb - Past-tense verb for the summary ("claimed", "declined").
  * @param {function(string[]): Map<string, {ok: boolean, message: string}>} action -
  *   The work to do while holding the lock.
- * @returns {{ok: boolean, message: string}} `ok` only if every trip succeeded.
+ * @returns {{ok: boolean, message: string, done: string[]|undefined, failed: {id: string, message: string}[]|undefined}}
+ *   `ok` only if every trip succeeded.
  */
 function nkaddRunBulkAction(description, tripIds, agency, verb, action) {
   const ids = Array.isArray(tripIds) ? [...new Set(tripIds)] : []
@@ -867,10 +868,12 @@ function nkaddRunBulkAction(description, tripIds, agency, verb, action) {
     const failed = ids.filter(id => !outcomes.get(id).ok)
     const count = n => `${n} trip${n === 1 ? "" : "s"}`
     const summary = `${count(ids.length - failed.length)} ${verb}`
-    if (!failed.length) return {ok: true, message: `${summary}.`}
+    if (!failed.length) return {ok: true, message: `${summary}.`, done: ids, failed: []}
     return {
       ok: false,
       message: `${summary}; ${count(failed.length)} could not be: ${failed.join(", ")}. ${outcomes.get(failed[0]).message}`,
+      done: ids.filter(id => outcomes.get(id).ok),
+      failed: failed.map(id => ({id: id, message: outcomes.get(id).message})),
     }
   })
 }

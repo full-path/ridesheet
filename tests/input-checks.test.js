@@ -19,7 +19,7 @@ test("input: long or non-text reasons and notes are refused, 500 is accepted", (
 })
 
 test("input: bulk lists are checked, capped and de-duplicated", () => {
-  const t = load(), many = "Array.from({length: 11}, (_, i) => 'N' + i)"
+  const t = load(), many = "Array.from({length: 26}, (_, i) => 'N' + i)"
   assert.match(t.run(`nkaddUiClaimMany(${many}, "OCPT")`).message, /too many/)
   assert.match(t.run(`nkaddUiClaimMany(["T1", 7], "OCPT")`).message, /isn't valid/)
   assert.match(t.run(`nkaddUiClaimMany("T1", "OCPT")`).message, /No trips/)

@@ -239,21 +239,27 @@ function nkaddExpectText_(tripId, sheetName, columnName, expected) {
  * @returns {string} The new trip's ID.
  */
 function nkaddAddTestTrip_(sheetName, fields) {
+  return nkaddAddTestTrips_(sheetName, fields, 1)[0]
+}
+
+/**
+ * Adds several test trips in one write.
+ * @param {string} sheetName - The sheet to add them to.
+ * @param {Object} fields - Column values beyond the ones every trip needs.
+ * @param {number} count - How many to add.
+ * @returns {string[]} The new trips' IDs, top to bottom.
+ */
+function nkaddAddTestTrips_(sheetName, fields, count) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName)
-  const trip = {
-    "Trip ID": nkaddTestIdPrefix + Utilities.getUuid(),
-    "Trip Date": dateAdd(dateToday(), 1),
-    "Customer Name and ID": nkaddTestCustomer_(),
-    ...fields,
-  }
-  const rowPosition = sheet.getLastRow() + 1
-  if (rowPosition > sheet.getMaxRows()) sheet.insertRowAfter(sheet.getMaxRows())
+  const shared = {"Trip Date": dateAdd(dateToday(), 1), "Customer Name and ID": nkaddTestCustomer_()}
+  const trips = Array.from({length: count}, () =>
+    ({"Trip ID": nkaddTestIdPrefix + Utilities.getUuid(), ...shared, ...fields}))
   const headerNames = getSheetHeaderNames(sheet, {forceRefresh: true})
-  headerNames.forEach((name, i) => {
-    if (trip[name] !== undefined) sheet.getRange(rowPosition, i + 1).setValue(trip[name])
-  })
+  const firstRow = nkaddAppendRows(sheet, trips.map(trip =>
+    headerNames.map(name => trip[name] === undefined ? null : trip[name])))
+  nkaddFormatNewRows(sheet, firstRow, count)
   SpreadsheetApp.flush()
-  return trip["Trip ID"]
+  return trips.map(trip => trip["Trip ID"])
 }
 
 /**
@@ -314,9 +320,7 @@ function nkaddRemoveTestRows_() {
   nkaddWithLock(() => {
     nkaddTestSheetNames_().forEach(sheetName => {
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName)
-      // Bottom up, so deleting a row doesn't move the ones still to go.
-      nkaddTestRows_(sheetName, nkaddTestIdPrefix).reverse()
-        .forEach(rowPosition => safelyDeleteRow(sheet, {_rowPosition: rowPosition}))
+      nkaddDeleteRows(sheet, nkaddTestRows_(sheetName, nkaddTestIdPrefix))
     })
     SpreadsheetApp.flush()
   })
@@ -352,8 +356,9 @@ function nkaddRunTimingReport() {
 }
 
 /**
- * Times each action and describes the results. Each timing does what the board
- * does on a click: check access, act, then reload the board.
+ * Times each action and describes the results. Each timing does what the server
+ * does for a click: check access, then act. Bulk actions use every other test
+ * trip, because rows that aren't together are slower to delete.
  * @returns {string} The report, as plain text.
  */
 function nkaddTimingReport_() {
@@ -363,16 +368,16 @@ function nkaddTimingReport_() {
   const offered = {"Status": nkaddStatusOffered, "Agency": agency}
   const held = {"Status": nkaddStatusClaimed, "Agency": agency}
   const scenarios = [
-    {name: "Load board", times: 3, trips: 0, act: () => ({ok: true})},
+    {name: "Load board", times: 3, trips: 0},
     {name: "Accept one trip", times: 3, trips: 1, sheet: "Trips", fields: offered,
       act: ids => nkaddClaimTrip_(ids[0], agency)},
     {name: "Decline one trip", times: 2, trips: 1, sheet: "Trips", fields: offered,
       act: ids => nkaddDeclineTrip_(ids[0], agency, "timing")},
     {name: "Report one result", times: 2, trips: 1, sheet: nkaddClaimedSheetName, fields: held,
       act: ids => nkaddReportResults_(ids[0], agency, {"Trip Result": result})},
-    {name: "Accept 5 selected", times: 1, trips: 5, sheet: "Trips", fields: offered,
-      act: ids => nkaddClaimTrips_(ids, agency)},
     {name: "Accept 10 selected", times: 1, trips: 10, sheet: "Trips", fields: offered,
+      act: ids => nkaddClaimTrips_(ids, agency)},
+    {name: `Accept ${nkaddMaxBulkTrips} selected`, times: 1, trips: nkaddMaxBulkTrips, sheet: "Trips", fields: offered,
       act: ids => nkaddClaimTrips_(ids, agency)},
   ]
   const ss = SpreadsheetApp.getActiveSpreadsheet()
@@ -387,14 +392,16 @@ function nkaddTimingReport_() {
       const runs = []
       for (let i = 0; i < scenario.times; i++) {
         if (Date.now() - started > nkaddTimingBudgetMs) break
-        const ids = Array.from({length: scenario.trips}, () => nkaddAddTestTrip_(scenario.sheet, scenario.fields))
+        const ids = !scenario.trips ? []
+          : nkaddAddTestTrips_(scenario.sheet, scenario.fields, scenario.trips * 2).filter((id, n) => n % 2 === 0)
         const measured = nkaddMeasure(() => {
-          const isAction = scenario.trips > 0
-          if (isAction) nkaddTimeStep("Check access", nkaddGetUserAccess)
-          const outcome = scenario.act(ids)
-          const board = nkaddReadBoard_(agency)
-          nkaddExpectOk_(outcome)
-          nkaddExpect_(!board.error, board.error)
+          if (!scenario.act) {
+            const board = nkaddReadBoard_(agency)
+            nkaddExpect_(!board.error, board.error)
+            return
+          }
+          nkaddTimeStep("Check access", nkaddGetUserAccess)
+          nkaddExpectOk_(scenario.act(ids))
         }, {settleWrites: true})
         if (measured.error) {
           lines.push("", `${scenario.name}: failed. ${measured.error.message}`)

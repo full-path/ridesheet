@@ -441,13 +441,19 @@ function nkaddGetUserAccess() {
  * Runs a dialog action for `requestedAgency`, but only if the signed-in user
  * may act for it. The agency always comes from the browser, so it is treated
  * as a request to check, never as fact.
+ *
+ * Only the outcome goes back, not a whole board: the dialog updates the cards
+ * itself, then refreshes in the background.
  * @param {string} name - What to call the action in the timing log.
  * @param {string} requestedAgency - The agency the dialog is acting for.
+ * @param {string[]} tripIds - The trips being acted on.
  * @param {function(string): {ok: boolean, message: string}} action - Called
- *   with the checked agency.
- * @returns {Object} `{ok, message, board}`, with fresh board data either way.
+ *   with the checked agency. A bulk action also returns `done` and `failed`.
+ * @returns {{ok: boolean, message: string, done: string[], failed: {id: string, message: string}[]}}
+ *   `done` lists the trips that were changed. Any other trip wasn't; `failed`
+ *   says why, or `message` does if the action was refused as a whole.
  */
-function nkaddUiAct(name, requestedAgency, action) {
+function nkaddUiAct(name, requestedAgency, tripIds, action) {
   return nkaddTimeAction(name, () => {
     try {
       const access = nkaddTimeStep("Check access", nkaddGetUserAccess)
@@ -456,16 +462,37 @@ function nkaddUiAct(name, requestedAgency, action) {
           ok: false,
           message: `You aren't set up to act for ${requestedAgency || "that agency"}, so nothing was changed. ` +
             `Ask NKADD to add you to the ${nkaddUserAgencyHeaderName} column on the Lookups sheet if you should be.`,
-          board: nkaddGetBoardData(requestedAgency),
+          done: [],
+          failed: [],
         }
       }
-      return {...action(requestedAgency), board: nkaddGetBoardData(requestedAgency)}
+      const result = action(requestedAgency)
+      return {done: result.ok ? tripIds : [], failed: [], ...result}
     } catch(e) {
       logError(e)
-      return {ok: false, message: "Something went wrong. Refresh to check where your trips are now. " +
-        "If this keeps happening, let NKADD know."}
+      return {ok: false, message: `Something went wrong. ${nkaddRefreshAdvice}`, done: [], failed: []}
     }
   })
+}
+
+/**
+ * Adds what the dialog needs to turn an offered trip's card into a claimed one.
+ * @param {Object} result - What `nkaddUiAct()` returned for a claim.
+ * @param {string} agency - The claiming agency.
+ * @returns {Object} The result, with `claimed` if any trip was claimed.
+ */
+function nkaddWithClaimedCard(result, agency) {
+  if (!result.done.length) return result
+  const timeZone = getDocProp("localTimeZone") || SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone()
+  return {...result, claimed: {
+    status: nkaddStatusClaimed,
+    agency: agency,
+    fields: {
+      "Status": nkaddStatusClaimed,
+      "Agency": agency,
+      "Claim TS": nkaddFormatFieldValue("Claim TS", new Date(), timeZone),
+    },
+  }}
 }
 
 // ---------------------------------------------------------------------------
@@ -473,72 +500,70 @@ function nkaddUiAct(name, requestedAgency, action) {
 // ---------------------------------------------------------------------------
 
 /**
- * Claims a trip for an agency, then returns fresh board data so the dialog can
- * re-render in a single round trip.
+ * Claims a trip for an agency.
  * @param {string} tripId - The Trip ID to claim.
  * @param {string} agency - The claiming agency; checked by `nkaddUiAct`.
  * @param {string} [notes] - Optional note from the claiming agency.
- * @returns {Object} `{ok, message, board}`.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiClaim(tripId, agency, notes) {
-  return nkaddUiAct("Accept trip", agency, actingAgency => nkaddClaimTrip_(tripId, actingAgency, notes))
+  return nkaddWithClaimedCard(nkaddUiAct("Accept trip", agency, [tripId], actingAgency =>
+    nkaddClaimTrip_(tripId, actingAgency, notes)), agency)
 }
 
 /**
- * Declines a trip on an agency's behalf and returns fresh board data.
+ * Declines a trip on an agency's behalf.
  * @param {string} tripId - The Trip ID being declined.
  * @param {string} agency - The declining agency; checked by `nkaddUiAct`.
  * @param {string} [reason] - Optional reason, appended to the trip's Notes.
- * @returns {Object} `{ok, message, board}`.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiDecline(tripId, agency, reason) {
-  return nkaddUiAct("Decline trip", agency, actingAgency => nkaddDeclineTrip_(tripId, actingAgency, reason))
+  return nkaddUiAct("Decline trip", agency, [tripId], actingAgency => nkaddDeclineTrip_(tripId, actingAgency, reason))
 }
 
 /**
- * Claims several trips for an agency in one call, then returns fresh board
- * data. A trip that can't be claimed (say, one another agency grabbed first)
- * does not stop the rest.
+ * Claims several trips for an agency in one call. A trip that can't be claimed
+ * (say, one another agency grabbed first) does not stop the rest.
  * @param {string[]} tripIds - The Trip IDs to claim.
  * @param {string} agency - The claiming agency; checked by `nkaddUiAct`.
- * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiClaimMany(tripIds, agency) {
-  return nkaddUiAct("Accept selected", agency, actingAgency => nkaddClaimTrips_(tripIds, actingAgency))
+  return nkaddWithClaimedCard(nkaddUiAct("Accept selected", agency, tripIds, actingAgency =>
+    nkaddClaimTrips_(tripIds, actingAgency)), agency)
 }
 
 /**
- * Declines several trips on an agency's behalf in one call and returns fresh
- * board data.
+ * Declines several trips on an agency's behalf in one call.
  * @param {string[]} tripIds - The Trip IDs being declined.
  * @param {string} agency - The declining agency; checked by `nkaddUiAct`.
  * @param {string} [reason] - Optional reason, appended to each trip's Notes.
- * @returns {Object} `{ok, message, board}`. `ok` is `true` when every trip succeeded.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiDeclineMany(tripIds, agency, reason) {
-  return nkaddUiAct("Decline selected", agency, actingAgency => nkaddDeclineTrips_(tripIds, actingAgency, reason))
+  return nkaddUiAct("Decline selected", agency, tripIds, actingAgency => nkaddDeclineTrips_(tripIds, actingAgency, reason))
 }
 
 /**
- * Gives a claimed trip back to the pool and returns fresh board data.
+ * Gives a claimed trip back to the pool.
  * @param {string} tripId - The Trip ID being returned.
  * @param {string} agency - The agency returning the trip; checked by `nkaddUiAct`.
- * @returns {Object} `{ok, message, board}`.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiReturn(tripId, agency) {
-  return nkaddUiAct("Return trip", agency, actingAgency => nkaddReturnTrip_(tripId, actingAgency))
+  return nkaddUiAct("Return trip", agency, [tripId], actingAgency => nkaddReturnTrip_(tripId, actingAgency))
 }
 
 /**
- * Records a trip result for a claimed trip, archiving it, and returns fresh
- * board data.
+ * Records a trip result for a claimed trip, archiving it.
  * @param {string} tripId - The Trip ID being reported on.
  * @param {string} agency - The reporting agency; checked by `nkaddUiAct`.
  * @param {string} tripResult - The trip result value.
- * @returns {Object} `{ok, message, board}`.
+ * @returns {Object} See `nkaddUiAct()`.
  */
 function nkaddUiReportResults(tripId, agency, tripResult) {
-  return nkaddUiAct("Report results", agency, actingAgency =>
+  return nkaddUiAct("Report results", agency, [tripId], actingAgency =>
     nkaddReportResults_(tripId, actingAgency, {"Trip Result": tripResult})
   )
 }

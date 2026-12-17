@@ -37,6 +37,8 @@ Coordination → Partner agency trip board and check what the change touches. Fo
 run all of these:
 
 - [ ] Accept an offered trip, and accept one from the open pool.
+- [ ] Accept several trips one after another without waiting. Each is marked
+      "Accepting…", then moves to your claimed trips.
 - [ ] Decline an offered trip, with and without a reason.
 - [ ] Accept selected and Decline selected, with several trips checked.
 - [ ] Return a claimed trip.

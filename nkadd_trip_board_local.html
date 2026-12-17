@@ -222,6 +222,9 @@
 
     .card.selected { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue-wash); }
 
+    .card.pending .card-top, .card.pending .rider, .card.pending .legs,
+    .card.pending .facts, .card.pending .notes { opacity: .55; }
+    .saving, .hint.saving { color: var(--blue); font-weight: 500; }
     .card-pick { padding-top: 2px; }
 
     .card-body { min-width: 0; }
@@ -523,6 +526,7 @@
         <label for="agency">Viewing as</label>
         <select id="agency"></select>
         <span class="hint" id="signed-in"></span>
+        <span class="hint saving" id="saving" role="status"></span>
         <span class="spacer"></span>
         <button class="btn quiet" id="refresh" title="Reload trips from the spreadsheet">Refresh</button>
         <button class="btn quiet" id="toggle-panel">Show copy panel</button>
@@ -613,8 +617,10 @@
      * Partner Agency Trip Board — client script.
      *
      * State is a single `board` object fetched from `nkaddGetBoardData()`.
-     * Every action posts to the server and gets a fresh board back, so the
-     * dialog and the spreadsheet never drift apart. Copy text is built here
+     * Actions are saved in the background, one request at a time, while the
+     * rest of the board stays usable. The server sends back only which trips
+     * changed; this script updates those cards, then reloads the board quietly
+     * once everything is saved. Copy text is built here
      * from each trip's `fields` map, so changing format options re-renders
      * instantly without another round trip.
      */
@@ -624,6 +630,15 @@
     var activeList = 'offered';
     var selected = {};   // Trip ID -> true; drives bulk actions and the copy panel
     var loadFailed = false;
+    var lastLoadId = 0;  // only the newest load's answer is used
+
+    // Actions waiting to be saved, the one being saved, and those saved so far.
+    // Each is {act, agency, ids, names, value}; see `queueChange`.
+    var waiting = [];
+    var saving = null;
+    var saved = [];
+    var pending = {};    // Trip ID -> what its card says while it is being saved
+    var problems = [];   // lines in the "weren't saved" notice
 
     // ---- helpers ----------------------------------------------------------
 
@@ -674,6 +689,7 @@
 
     function hideNotice() {
       el('notice').hidden = true;
+      problems = [];
     }
 
     function showLoadError(err, agency) {
@@ -734,24 +750,45 @@
       console.log('[timing] ' + name + ': ' + (Date.now() - started) + ' ms from click to answer');
     }
 
-    function load(agency) {
+    // A quiet load runs in the background: nothing is blocked, and if it fails
+    // the board that is showing stays.
+    function load(agency, isQuiet) {
       var started = Date.now();
-      setBusy(true);
-      hideNotice();
+      var loadId = ++lastLoadId;
+      var savedBefore = saved.length;
+      clearTimeout(refreshSoon.timer);
+      if (!isQuiet) {
+        setBusy(true);
+        hideNotice();
+      }
       google.script.run
         .withSuccessHandler(function (data) {
           logWait('nkaddGetBoardData', started);
-          onBoard(data);
+          if (loadId !== lastLoadId) return;
+          if (isQuiet && (!data || data.error)) return;
+          onBoard(data, isQuiet, saved.slice(savedBefore));
         })
         .withFailureHandler(function (err) {
+          if (loadId !== lastLoadId) return;
+          if (isQuiet) { console.warn('Background refresh failed: ' + errorText(err)); return; }
           setBusy(false);
           showLoadError(err, agency);
         })
         .nkaddGetBoardData(agency || null);
     }
 
-    function onBoard(data) {
-      setBusy(false);
+    // Once nothing is left to save, picks up what other agencies have changed.
+    function refreshSoon() {
+      clearTimeout(refreshSoon.timer);
+      refreshSoon.timer = setTimeout(function () {
+        if (board && !saving && !waiting.length) load(board.agency, true);
+      }, 1500);
+    }
+
+    // `savedSince` holds the changes saved while this data was on its way. It may
+    // have been read before them, so they are applied again.
+    function onBoard(data, isQuiet, savedSince) {
+      if (!isQuiet) setBusy(false);
       if (!data || data.error) {
         forgetBoard();
         el('list').innerHTML = '<div class="empty"><strong>Setup needed</strong>' +
@@ -759,6 +796,7 @@
         return;
       }
       board = data;
+      (savedSince || []).forEach(applyChange);
       loadFailed = false;
       setControlsEnabled(true);   // before rendering, which turns some off again
       if (!settings) {
@@ -767,14 +805,20 @@
       }
       settings.agency = data.agency;
       renderAgencies();
-      renderCounts();
-      renderList();
-      renderBulkBar();
-      renderCopyPanel();
-      if (board.accessErrors.length) {
+      renderTrips(isQuiet);
+      if (!isQuiet) renderCopyPanel();
+      if (board.accessErrors.length && !isQuiet) {
         showNotice('There is a problem with your agency setup',
           board.accessErrors.join('\n') + '\nYou can still choose any agency above to view its trips.');
       }
+    }
+
+    // Redraws everything that depends on which trips are in which list.
+    function renderTrips(keepPlace) {
+      renderCounts();
+      renderList(keepPlace);
+      renderBulkBar();
+      renderPreview();
     }
 
     // ---- header -----------------------------------------------------------
@@ -811,9 +855,12 @@
                 'Accept a trip and it moves here until you report results.']
     };
 
-    function renderList() {
+    // With `keepPlace`, the list doesn't jump and half-made choices survive. It
+    // isn't touched at all if nothing in it changed.
+    function renderList(keepPlace) {
       var list = trips(activeList);
       var container = el('list');
+      var scrollTop = container.scrollTop;
       if (!list.length) {
         var state = board.agency ? EMPTY_STATES[activeList]
           : ['No agency selected', 'Choose an agency above to see its trips.'];
@@ -821,17 +868,30 @@
           esc(state[1]) + '</div>';
         return;
       }
-      container.innerHTML = list.map(cardHtml).join('');
-      container.scrollTop = 0;
+      var html = list.map(cardHtml).join('');
+      if (keepPlace && html === renderList.lastHtml && container.querySelector('.card')) return;
+      var choices = {};
+      if (keepPlace) {
+        container.querySelectorAll('[data-act="result-choice"]').forEach(function (select) {
+          choices[select.closest('.card').getAttribute('data-id')] = select.value;
+        });
+      }
+      container.innerHTML = html;
+      renderList.lastHtml = html;
+      container.querySelectorAll('[data-act="result-choice"]').forEach(function (select) {
+        select.value = choices[select.closest('.card').getAttribute('data-id')] || '';
+      });
+      container.scrollTop = keepPlace ? scrollTop : 0;
     }
 
     function renderBulkBar() {
       var list = trips(activeList);
       var chosen = selectedTrips();
       var canAct = activeList !== 'claimed' && board.canAct;
-      var allOn = list.length && list.every(function (trip) { return selected[trip.id]; });
+      var free = list.filter(isFree);
+      var allOn = free.length && free.every(function (trip) { return selected[trip.id]; });
       el('select-all').textContent = allOn ? 'Clear selection' : 'Select all';
-      el('select-all').disabled = !list.length;
+      el('select-all').disabled = !free.length;
       el('selected-count').textContent = chosen.length
         ? chosen.length + ' of ' + list.length + ' selected' : '';
       ['accept-selected', 'decline-selected'].forEach(function (id) {
@@ -841,6 +901,8 @@
       el('accept-selected').textContent = 'Accept selected' + (chosen.length ? ' (' + chosen.length + ')' : '');
       el('decline-selected').textContent = 'Decline selected' + (chosen.length ? ' (' + chosen.length + ')' : '');
     }
+
+    function isFree(trip) { return !pending[trip.id]; }
 
     function cardHtml(trip) {
       var isClaimed = activeList === 'claimed';
@@ -862,9 +924,10 @@
       }
 
       return '' +
-      '<div class="card' + (selected[trip.id] ? ' selected' : '') + '" data-id="' + esc(trip.id) + '">' +
+      '<div class="card' + (selected[trip.id] ? ' selected' : '') + (pending[trip.id] ? ' pending' : '') + '" data-id="' + esc(trip.id) + '">' +
         '<div class="card-pick">' +
-          '<input type="checkbox" data-act="select" ' + (selected[trip.id] ? 'checked' : '') +
+          '<input type="checkbox" data-act="select" ' + (selected[trip.id] ? 'checked ' : '') +
+            (pending[trip.id] ? 'disabled' : '') +
             ' title="Select this trip for a bulk action or the copy panel">' +
         '</div>' +
         '<div class="card-body">' +
@@ -910,6 +973,7 @@
     }
 
     function actionsHtml(trip, isClaimed) {
+      if (pending[trip.id]) return '<span class="saving">' + esc(pending[trip.id]) + '</span>';
       if (!board.canAct) return '';
       if (isClaimed) {
         var options = (board.tripResults || []).map(function (result) {
@@ -926,31 +990,153 @@
 
     // ---- actions ----------------------------------------------------------
 
-    function runAction(name, args) {
+    var PENDING_TEXT = {accept: 'Accepting…', decline: 'Declining…', 'return': 'Giving back…', report: 'Saving result…'};
+
+    // Marks the trips as being saved and sends them when it's their turn.
+    // `value` is the decline reason or the trip result.
+    function queueChange(act, ids, value) {
+      ids = ids.filter(function (id) { return !pending[id]; });
+      if (!ids.length) return;
+      var names = {};
+      ['offered', 'open', 'claimed'].forEach(function (list) {
+        trips(list).forEach(function (trip) {
+          names[trip.id] = [trip.customer, trip.date, trip.puTime].filter(Boolean).join(', ');
+        });
+      });
+      ids.forEach(function (id) {
+        pending[id] = PENDING_TEXT[act];
+        delete selected[id];
+      });
+      waiting.push({act: act, agency: board.agency, ids: ids, names: names, value: value || ''});
+      renderTrips(true);
+      saveNext();
+    }
+
+    // Takes the next change, joined by any after it that the server can do in
+    // the same batch. Requests sent together would only wait for each other.
+    function takeNextChange() {
+      var change = waiting.shift();
+      while (waiting.length && (change.act === 'accept' || change.act === 'decline') &&
+             waiting[0].act === change.act && waiting[0].agency === change.agency &&
+             waiting[0].value === change.value && board &&
+             change.ids.length + waiting[0].ids.length <= board.maxBulkTrips) {
+        var next = waiting.shift();
+        change.ids = change.ids.concat(next.ids);
+        next.ids.forEach(function (id) { change.names[id] = next.names[id]; });
+      }
+      return change;
+    }
+
+    function saveNext() {
+      renderSaving();
+      if (saving || !waiting.length) return;
+      var change = saving = takeNextChange();
+      var isOne = change.ids.length === 1;
+      var which = isOne ? change.ids[0] : change.ids;
+      var request = {
+        accept: isOne ? ['nkaddUiClaim', which, change.agency, null] : ['nkaddUiClaimMany', which, change.agency],
+        decline: [isOne ? 'nkaddUiDecline' : 'nkaddUiDeclineMany', which, change.agency, change.value],
+        'return': ['nkaddUiReturn', which, change.agency],
+        report: ['nkaddUiReportResults', which, change.agency, change.value]
+      }[change.act];
       var started = Date.now();
-      setBusy(true);
-      hideNotice();
       var runner = google.script.run
         .withSuccessHandler(function (response) {
-          logWait(name, started);
-          setBusy(false);
-          if (!response) { toast('No response from the spreadsheet.', true); return; }
-          toast(response.message, !response.ok);
-          if (response.board) onBoard(response.board);
+          logWait(request[0], started);
+          onSaved(change, response || {ok: false, message: 'No response from the spreadsheet.'});
         })
-        .withFailureHandler(function (err) {
-          setBusy(false);
-          if (isAccountMixup(err)) {
-            // The request never reached the spreadsheet, so nothing moved.
-            showNotice(accountMixupTitle, 'No trips were changed. ' + accountMixupHelp, errorText(err));
-          } else {
-            // A bulk action may have failed partway, so don't promise nothing changed.
-            showNotice('That action failed',
-              (errorText(err) || 'Something went wrong.') + ' Refresh to see the current state of these trips.');
-          }
-        });
-      runner[name].apply(runner, args);
+        .withFailureHandler(function (err) { onSaveFailed(change, err); });
+      runner[request[0]].apply(runner, request.slice(1));
     }
+
+    function onSaved(change, response) {
+      saving = null;
+      change.done = response.done || [];
+      change.claimed = response.claimed;
+      change.ids.forEach(function (id) { delete pending[id]; });
+      saved.push(change);
+      applyChange(change);
+      if (response.ok) {
+        toast(response.message);
+      } else {
+        var reasons = {};
+        (response.failed || []).forEach(function (failure) { reasons[failure.id] = failure.message; });
+        change.ids.forEach(function (id) {
+          if (change.done.indexOf(id) !== -1) return;
+          problems.push((change.names[id] || id) + ': ' + (reasons[id] || response.message));
+        });
+        showNotice("Some changes weren't saved", problems.join('\n'));
+      }
+      if (board) renderTrips(true);
+      saveNext();
+      if (!saving) refreshSoon();
+    }
+
+    // The request itself failed, so any still waiting would probably fail too.
+    function onSaveFailed(change, err) {
+      var unsent = waiting.reduce(function (count, next) { return count + next.ids.length; }, 0);
+      var also = unsent ? ' ' + unsent + ' more trip' + (unsent === 1 ? " wasn't" : "s weren't") + ' sent.' : '';
+      saving = null;
+      waiting = [];
+      pending = {};
+      if (isAccountMixup(err)) {
+        // The request never reached the spreadsheet, so nothing moved.
+        showNotice(accountMixupTitle, "Your last change wasn't saved." + also + ' ' + accountMixupHelp, errorText(err));
+      } else {
+        showNotice("That change may not have been saved",
+          (errorText(err) || 'Something went wrong.') + also + ' Refresh to see the current state of these trips.');
+      }
+      if (board) renderTrips(true);
+      renderSaving();
+      refreshSoon();
+    }
+
+    // Updates the lists for a saved change. Doing it twice has no further
+    // effect, so it is safe on data that already includes the change.
+    function applyChange(change) {
+      if (!board) return;
+      var isDone = function (trip) { return change.done.indexOf(trip.id) !== -1; };
+      var drop = function (list) { board[list] = board[list].filter(function (trip) { return !isDone(trip); }); };
+      var isSameAgency = board.agency === change.agency;
+      if (change.act === 'accept') {
+        var moved = board.offered.concat(board.open).filter(isDone);
+        drop('offered');
+        drop('open');
+        if (!isSameAgency || !change.claimed) return;
+        var held = board.claimed.map(function (trip) { return trip.id; });
+        moved.forEach(function (trip) {
+          if (held.indexOf(trip.id) !== -1) return;
+          held.push(trip.id);
+          board.claimed.push(Object.assign({}, trip, {
+            status: change.claimed.status,
+            agency: change.claimed.agency,
+            fields: Object.assign({}, trip.fields, change.claimed.fields)
+          }));
+        });
+        board.claimed.sort(function (a, b) { return a.sortKey - b.sortKey; });
+      } else if (isSameAgency) {
+        if (change.act === 'decline') {
+          drop('offered');
+          drop('open');
+        } else {
+          drop('claimed');
+        }
+      }
+    }
+
+    function renderSaving() {
+      var count = Object.keys(pending).length;
+      el('saving').textContent = count
+        ? 'Saving ' + count + ' trip' + (count === 1 ? '' : 's') + '… keep this open' : '';
+    }
+
+    // Changes still waiting here are lost if the board closes. Google doesn't
+    // always show this warning for its dialogs, so the header says so too.
+    window.addEventListener('beforeunload', function (event) {
+      if (!Object.keys(pending).length) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
 
     // The server enforces both limits below; checking here first means a long
     // reason isn't lost and no one waits on a request that will be refused.
@@ -979,18 +1165,18 @@
       var act = target.getAttribute('data-act');
 
       if (act === 'accept') {
-        runAction('nkaddUiClaim', [id, board.agency, null]);
+        queueChange('accept', [id]);
       } else if (act === 'decline') {
         var reason = askReason('Optional: why is ' + board.agency + ' passing on this trip?');
         if (reason === null) return;
-        runAction('nkaddUiDecline', [id, board.agency, reason]);
+        queueChange('decline', [id], reason);
       } else if (act === 'return') {
         if (!window.confirm('Give this trip back to NKADD so another agency can take it?')) return;
-        runAction('nkaddUiReturn', [id, board.agency]);
+        queueChange('return', [id]);
       } else if (act === 'report') {
         var choice = card.querySelector('[data-act="result-choice"]');
         if (!choice || !choice.value) { toast('Choose a trip result first.', true); return; }
-        runAction('nkaddUiReportResults', [id, board.agency, choice.value]);
+        queueChange('report', [id], choice.value);
       }
     });
 
@@ -1005,22 +1191,22 @@
     });
 
     el('accept-selected').addEventListener('click', function () {
-      var ids = selectedTrips().map(function (trip) { return trip.id; });
+      var ids = selectedTrips().filter(isFree).map(function (trip) { return trip.id; });
       if (!ids.length) return;
       if (tooManySelected(ids)) return;
       if (!window.confirm('Accept ' + ids.length + ' trip' + (ids.length === 1 ? '' : 's') +
                           ' for ' + board.agency + '?')) return;
-      runAction('nkaddUiClaimMany', [ids, board.agency]);
+      queueChange('accept', ids);
     });
 
     el('decline-selected').addEventListener('click', function () {
-      var ids = selectedTrips().map(function (trip) { return trip.id; });
+      var ids = selectedTrips().filter(isFree).map(function (trip) { return trip.id; });
       if (!ids.length) return;
       if (tooManySelected(ids)) return;
       var reason = askReason('Declining ' + ids.length + ' trip' + (ids.length === 1 ? '' : 's') +
                              '. Optional: why is ' + board.agency + ' passing on them?');
       if (reason === null) return;
-      runAction('nkaddUiDeclineMany', [ids, board.agency, reason]);
+      queueChange('decline', ids, reason);
     });
 
     document.querySelectorAll('.tab').forEach(function (tab) {
@@ -1052,7 +1238,7 @@
     });
 
     el('select-all').addEventListener('click', function () {
-      var list = trips(activeList);
+      var list = trips(activeList).filter(isFree);
       var allOn = list.length && list.every(function (trip) { return selected[trip.id]; });
       list.forEach(function (trip) {
         if (allOn) { delete selected[trip.id]; } else { selected[trip.id] = true; }
@@ -1176,9 +1362,8 @@
       el('preview-count').textContent = chosen.length
         ? '(' + chosen.length + ' trip' + (chosen.length === 1 ? '' : 's') + ')'
         : '(no trips selected)';
-      el('preview').value = chosen.length
-        ? buildExportText(chosen)
-        : 'Tick the box on a trip card to add it here.';
+      var text = chosen.length ? buildExportText(chosen) : 'Tick the box on a trip card to add it here.';
+      if (el('preview').value !== text) el('preview').value = text;   // keeps any highlighting in place
       el('copy').disabled = !chosen.length;
       el('copy-hint').textContent = '';
     }

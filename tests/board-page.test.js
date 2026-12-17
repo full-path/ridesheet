@@ -1,20 +1,7 @@
-// Opens the trip board page in headless Chrome with a stand-in for the server.
-// Skipped if Chrome isn't installed, except on GitHub, where it must run.
+// How the trip board page shows each state, and its copy formats and messages.
 const test = require("node:test")
 const assert = require("node:assert")
-const fs = require("node:fs")
-const os = require("node:os")
-const path = require("node:path")
-const {execFileSync} = require("node:child_process")
-const {repoRoot} = require("./support/fake-spreadsheet")
-
-const chrome = [
-  process.env.CHROME_PATH,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-].find(file => file && fs.existsSync(file))
-const skip = !chrome && !process.env.CI ? "Chrome isn't installed" : false
+const {runInBoard, skip} = require("./support/board-page")
 
 // Runs in the page before the board's own script. Looking up OCPT is view-only,
 // TANK can act, and `serverError` makes every call fail.
@@ -44,7 +31,7 @@ function fakeServer() {
       nkaddGetBoardData(agency) { answer("nkaddGetBoardData", [agency], board(agency)) },
     }
     for (const name of ["nkaddSaveUiSettings", "nkaddUiClaim", "nkaddUiDecline", "nkaddUiClaimMany"]) {
-      api[name] = (...args) => answer(name, args, {ok: true, message: "done"})
+      api[name] = (...args) => answer(name, args, {ok: true, message: "done", done: [], failed: []})
     }
     return api
   }
@@ -121,33 +108,7 @@ function probe() {
 }
 
 let cached
-function seenInChrome() {
-  if (cached) return cached
-  assert.ok(chrome, "Chrome isn't installed")
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nkadd-board-"))
-  try {
-    const run = `
-      let result
-      try { result = (${probe})() } catch (e) { result = {error: String(e.stack)} }
-      document.body.innerHTML = "<pre id=result></pre>"
-      document.getElementById("result").textContent = encodeURIComponent(JSON.stringify(result))`
-    // Functions as replacements, so a "$" in the code isn't treated as special.
-    const html = fs.readFileSync(path.join(repoRoot, "nkadd_trip_board_local.html"), "utf8")
-      .replace("<head>", () => `<head><script>(${fakeServer})()</script>`)
-      .replace("</body>", () => `<script>${run}</script></body>`)
-    const page = path.join(dir, "board.html")
-    fs.writeFileSync(page, html)
-    const dom = execFileSync(chrome, [
-      "--headless", "--disable-gpu", "--no-first-run", ...(process.env.CI ? ["--no-sandbox"] : []),
-      `--user-data-dir=${path.join(dir, "profile")}`, "--virtual-time-budget=2000", "--dump-dom", `file://${page}`,
-    ], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60000})
-    cached = JSON.parse(decodeURIComponent(dom.match(/<pre id="result">([^<]*)<\/pre>/)[1]))
-  } finally {
-    fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200})
-  }
-  assert.strictEqual(cached.error, undefined)
-  return cached
-}
+const seenInChrome = () => cached = cached || runInBoard(fakeServer, probe)
 
 test("page: a lookup problem opens blank, with the problem in the banner", {skip}, () => {
   const {blank} = seenInChrome()
@@ -186,7 +147,7 @@ test("page: each copy format", {skip}, () => {
 test("page: the several-Google-accounts error is recognized and explained", {skip}, () => {
   const seen = seenInChrome()
   assert.deepStrictEqual(seen.mixup, [true, false, false, false])
-  assert.match(seen.deniedAction.noticeText, /No trips were changed.*more than one Google account/)
+  assert.match(seen.deniedAction.noticeText, /last change wasn't saved.*more than one Google account/)
   assert.match(seen.deniedLoad.empty, /which account/)
 })
 

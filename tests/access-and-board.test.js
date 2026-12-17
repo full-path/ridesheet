@@ -40,15 +40,16 @@ test("actions: acting for an agency you're not set up for is refused and changes
   const t = load({email: "someone@proudworks.org", userAgencies: ["someone@proudworks.org:Proudworks"]})
   const res = t.run(`nkaddUiClaim("T1", "OCPT", null)`)
   assert.strictEqual(res.ok, false); assert.match(res.message, /aren't set up to act for OCPT/)
-  assert.deepStrictEqual(ids(t.trips), ["T1", "T2"]); assert.strictEqual(res.board.agency, "OCPT")
+  assert.deepStrictEqual(ids(t.trips), ["T1", "T2"]); assert.strictEqual(res.done.length, 0)
   assert.strictEqual(t.run(`nkaddUiReturn("C1", "OCPT")`).ok, false)
   assert.strictEqual(t.run(`nkaddUiClaimMany(["T1", "T2"], "OCPT")`).ok, false)
   assert.deepStrictEqual(ids(t.trips), ["T1", "T2"])
 })
 
-test("actions: allowed agency works and returns that agency's board", () => {
+test("actions: allowed agency works and returns only what changed", () => {
   const t = load(); const res = t.run(`nkaddUiClaim("T1", "OCPT", null)`)
-  assert.strictEqual(res.ok, true, res.message); assert.deepStrictEqual(res.board.claimed.map(x => x.id).sort(), ["C1", "T1"])
+  assert.strictEqual(res.ok, true, res.message); assert.deepStrictEqual([[...res.done], res.claimed.status, res.board], [["T1"], "Claimed", undefined])
+  assert.deepStrictEqual(ids(t.claimed), ["C1", "T1"])
   assert.strictEqual(t.run(`nkaddUiReportResults("C1", "OCPT", "Completed")`).ok, true)
 })
 

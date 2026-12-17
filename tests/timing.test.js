@@ -36,9 +36,10 @@ test("timing: each click logs one line, with no trip or user details", () => {
   t.run(`nkaddUiClaimMany(["T2"], "OCPT")`)
   const lines = t.logs.filter(line => line.startsWith("[timing]"))
   assert.deepStrictEqual(lines.map(line => line.match(/\] (.*?):/)[1]), ["Load board", "Accept trip", "Accept selected"])
-  for (const step of ["Check access", "Wait for lock", "Find trips", "Add rows", "Delete old rows", "Format new rows", "Record activity", "Save changes", "Read Trips"]) {
+  for (const step of ["Check access", "Wait for lock", "Find trips", "Add rows", "Delete old rows", "Format new rows", "Record activity", "Save changes"]) {
     assert.ok(lines[1].includes(step), step)
   }
+  assert.ok(!lines[1].includes("Read Trips"), "an action shouldn't reload the board")
   assert.doesNotMatch(lines.join(), /T1|T2|OCPT|ocpt|Ann|secret/)
 })
 
@@ -48,13 +49,13 @@ test("timing report: covers every action and leaves no test rows behind", () => 
   const report = t.run(`nkaddTimingReport_()`)
   assert.match(report, /^Rows: Trips 2, Claimed Trips 1, Trip Archive 0/)
   assert.doesNotMatch(report, /failed|not timed/)
-  for (const name of ["Load board", "Accept one", "Decline one", "Report one", "Accept 5"]) assert.ok(report.includes(name), report)
+  for (const name of ["Load board", "Accept one", "Decline one", "Report one", "Accept 10", "Accept 25"]) assert.ok(report.includes(name), report)
   assert.strictEqual(JSON.stringify([t.trips.data, t.claimed.data, t.archive.data].map(d => d.filter(r => r.some(v => v !== "")))), before)
 })
 
 test("timing report: stops starting new timings when time is short, and says so", () => {
   const t = timedApp()
-  t.run(`{ const add = nkaddAddTestTrip_; nkaddAddTestTrip_ = (...args) => { pass(150000); return add(...args) } }`)
-  assert.match(t.run(`nkaddTimingReport_()`), /Accept 5 selected: not timed/)
+  t.run(`{ const add = nkaddAddTestTrips_; nkaddAddTestTrips_ = (...args) => { pass(150000); return add(...args) } }`)
+  assert.match(t.run(`nkaddTimingReport_()`), /Accept 25 selected: not timed/)
   assert.deepStrictEqual(ids(t.trips), ["T1", "T2"])
 })

@@ -15,7 +15,8 @@ const claim = (t, list) => t.run(`nkaddClaimTrips_(${JSON.stringify(list)}, "OCP
 
 test("batch: rows that aren't together all move, and the ones between stay", () => {
   const t = loadWith(5)
-  assert.deepStrictEqual({...claim(t, ["B4", "T1", "B2", "B3"])}, {ok: true, message: "4 trips claimed."})
+  const result = claim(t, ["B4", "T1", "B2", "B3"])
+  assert.deepStrictEqual([result.ok, result.message, [...result.done]], [true, "4 trips claimed.", ["B4", "T1", "B2", "B3"]])
   assert.deepStrictEqual(ids(t.trips), ["T2", "B1", "B5"])
   assert.deepStrictEqual(ids(t.claimed), ["C1", "B4", "T1", "B2", "B3"])
   for (const i of [2, 3, 4]) {
@@ -58,6 +59,7 @@ test("batch: if deleting stops partway, no trip is lost or left on both sheets",
   t.trips.failDelete = 1   // B5 goes, then B3 and B1 are refused
   const result = claim(t, ["B1", "B3", "B5"])
   assert.match(result.message, /^1 trip claimed; 2 trips could not be: B1, B3\./)
+  assert.deepStrictEqual([[...result.done], result.failed.map(f => f.id).join()], [["B5"], "B1,B3"])
   assert.deepStrictEqual([ids(t.trips), ids(t.claimed)], [["T1", "T2", "B1", "B2", "B3", "B4"], ["C1", "B5"]])
   assert.deepStrictEqual(t.activity().data.slice(1).map(row => row[1]), ["B5"])
 })
@@ -65,7 +67,7 @@ test("batch: if deleting stops partway, no trip is lost or left on both sheets",
 test("batch decline: every trip is updated and recorded with the reason", () => {
   const t = loadWith(2)
   const result = t.run(`nkaddDeclineTrips_(["B1", "T2", "B2"], "OCPT", "full")`)
-  assert.deepStrictEqual({...result}, {ok: true, message: "3 trips declined."})
+  assert.deepStrictEqual([result.ok, result.message], [true, "3 trips declined."])
   const seen = ["B1", "T2", "B2"].map(id => rowOf(t.trips, id)).map(r => [r.Status, r.Agency, r["Declined By"], r.Notes])
   assert.deepStrictEqual(seen, [
     ["Declined", "", "OCPT", "note 1 | OCPT declined: full"],
