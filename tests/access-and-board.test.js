@@ -86,3 +86,9 @@ test("menu: demo and test items appear only where their files are installed; eve
     items.forEach(fn => assert.strictEqual(t.run(`typeof ${fn}`), "function", fn))
   }
 })
+
+test("board: cards carry the appointment length in whole minutes, blank when there isn't one", () => {
+  const t = load()
+  const minutes = value => t.run(`nkaddBuildTripCards([{"Trip ID": "T1", "Est Appt Duration": ${value}}], [])[0].apptMinutes`)
+  assert.deepStrictEqual(["45", "22.5", '""', "undefined", '"unknown"'].map(minutes), [45, 23, "", "", ""])
+})

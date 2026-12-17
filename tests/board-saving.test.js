@@ -211,3 +211,14 @@ test("refresh: a half-made result choice survives, and a failed quiet refresh ch
   }`)
   assert.deepStrictEqual(seen, {afterSave: "Completed", lists: "BCD/P/AX", notice: false, choice: "Completed"})
 })
+
+test("cards: the appointment length shows with or without an appointment time", {skip}, () => {
+  const seen = run(`() => {
+    Object.assign(board.offered[0], {apptTime: "10:00 AM", apptMinutes: 45})
+    Object.assign(board.offered[1], {apptMinutes: 30})
+    Object.assign(board.offered[2], {apptTime: "11:00 AM", apptMinutes: ""})
+    renderList()
+    return ["A", "B", "C", "D"].map(id => (card(id).textContent.match(/Appt [^)]*?(min\\)?|AM)(?! \\()/) || [""])[0])
+  }`)
+  assert.deepStrictEqual(seen, ["Appt 10:00 AM (about 45 min)", "Appt about 30 min", "Appt 11:00 AM", ""])
+})

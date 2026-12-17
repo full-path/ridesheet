@@ -229,6 +229,7 @@ function nkaddBuildTripCards(rows, exportFields) {
         puTime: nkaddFormatFieldValue("PU Time", row["PU Time"], timeZone),
         doTime: nkaddFormatFieldValue("DO Time", row["DO Time"], timeZone),
         apptTime: nkaddFormatFieldValue("Appt Time", row["Appt Time"], timeZone),
+        apptMinutes: Math.round(Number(row["Est Appt Duration"])) || "",
         earliestPuTime: nkaddFormatFieldValue("Earliest PU Time", row["Earliest PU Time"], timeZone),
         latestPuTime: nkaddFormatFieldValue("Latest PU Time", row["Latest PU Time"], timeZone),
         puAddress: puAddress,

@@ -910,7 +910,8 @@
       var pillText = isClaimed ? (trip.status || 'Claimed') : (trip.status || '');
 
       var facts = [];
-      if (trip.apptTime) facts.push('Appt ' + trip.apptTime);
+      if (trip.apptTime) facts.push('Appt ' + trip.apptTime + (trip.apptMinutes ? ' (about ' + trip.apptMinutes + ' min)' : ''));
+      else if (trip.apptMinutes) facts.push('Appt about ' + trip.apptMinutes + ' min');
       if (trip.purpose) facts.push(trip.purpose);
       if (trip.mobility) facts.push(trip.mobility);
       if (trip.guests && trip.guests !== '0') facts.push(trip.guests + ' guest' + (trip.guests === '1' ? '' : 's'));
