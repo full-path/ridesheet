@@ -99,6 +99,16 @@ function nkaddIntegrationChecks_() {
       nkaddExpect_(isValidDate(nkaddTestCell_(id, claimed, "Claim TS").getValue()), "Claim TS isn't a date.")
     })
 
+    check("A moved trip keeps its formats and dropdown rules", () => {
+      const fields = {"Status": nkaddStatusOffered, "Agency": agency}
+      // Two, so the second is sure to have a row above it to copy from.
+      const tripIds = [nkaddAddTestTrip_("Trips", fields), nkaddAddTestTrip_("Trips", fields)]
+      tripIds.forEach(id => nkaddExpectOk_(nkaddClaimTrip_(id, agency)))
+      const shown = nkaddTestCell_(tripIds[1], claimed, "Claim TS").getDisplayValue()
+      nkaddExpect_(/^\d+\/\d+\/\d{4} \d+:\d\d [ap]m$/i.test(shown), `Claim TS shows as "${shown}".`)
+      nkaddExpect_(nkaddTestCell_(tripIds[1], claimed, "Status").getDataValidation(), "Status has no dropdown.")
+    })
+
     check("Decline: the reason is added to Notes as text", () => {
       const id = nkaddAddTestTrip_("Trips", {"Status": nkaddStatusOffered, "Agency": agency, "Notes": "'=1+1"})
       nkaddExpectOk_(nkaddDeclineTrip_(id, agency, "no van"))

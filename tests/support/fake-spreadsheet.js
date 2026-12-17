@@ -43,6 +43,14 @@ function makeRange(sheet, row, col, numRows, numCols) {
     getLastRow: () => row + numRows - 1,
     getValue: () => cell(row, col),
     getValues: () => grid(cell),
+    getDisplayValue: () => {
+      const value = cell(row, col)
+      const format = (sheet.rowFormats[row] || [])[col - 1]
+      if (!(value instanceof Date) || format !== "M/d/yyyy h:mm am/pm") return String(value)
+      return value.toLocaleString("en-US", {dateStyle: "short", timeStyle: "short"})
+        .replace(/\/(\d\d),/, "/20$1").replace(/\s+(?=[AP]M)/, " ")
+    },
+    getDataValidation: () => sheet.copies.some(([, to]) => to === row) ? {} : null,
     getFormula: () => cell(row, col) === FORMULA ? "=..." : "",
     getFormulas: () => grid((r, c) => r === 1 ? (sheet.headerFormulas[c - 1] || "") : ""),
     setValue: value => { write(row, col, value); return range },
@@ -52,20 +60,30 @@ function makeRange(sheet, row, col, numRows, numCols) {
     },
     setFontWeight: () => range,
     setNumberFormat: format => { sheet.numberFormats[col] = format; return range },
+    // One row only, which is all the app uses. Kept by row, unlike setNumberFormat.
+    getNumberFormats: () => [Array.from({length: numCols}, (_, j) => (sheet.rowFormats[row] || [])[col + j - 1] || "General")],
+    setNumberFormats: formats => { sheet.rowFormats[row] = formats[0].slice(); return range },
+    copyTo: (target, type) => {
+      if (sheet.failFormat) throw new Error("simulated format failure")
+      sheet.copies.push([row, target.getRow(), type])
+    },
     clearDataValidations: () => range,
   }
   return range
 }
 
-// Set failAppend or failDelete on a sheet to simulate Google refusing a write.
+// Set failAppend, failDelete or failFormat on a sheet to simulate Google refusing a write.
 function makeSheet(name, header, rows = [], {headerFormulas = []} = {}) {
   const sheet = {
     data: [header.slice(), ...rows.map(row => row.slice())],
     headerFormulas,
     numberFormats: {},
+    rowFormats: {},
+    copies: [],
     maxRows: rows.length + 1,
     failAppend: false,
     failDelete: false,
+    failFormat: false,
     getName: () => name,
     getSheetId: () => name,
     getLastRow() {
@@ -127,7 +145,7 @@ function load({
 } = {}) {
   const toasts = []
   const errors = []
-  const control = {failActivity: false, failFormat: false, locksReleased: 0}
+  const control = {failActivity: false, locksReleased: 0}
 
   const trips = makeSheet("Trips", tripHeaders, [
     ["T1", new Date(2026, 0, 5), "Ann (1)", "Offered", "OCPT", "", "", 0],
@@ -179,6 +197,7 @@ function load({
       getActiveSpreadsheet: () => spreadsheet,
       getActive: () => spreadsheet,
       flush() {},
+      CopyPasteType: {PASTE_DATA_VALIDATION: "PASTE_DATA_VALIDATION"},
       DeveloperMetadataLocationType: {SHEET: "SHEET", COLUMN: "COLUMN"},
     },
     LockService: {
@@ -207,7 +226,7 @@ function load({
   run(`
     getDocProp = name => name === "logLevel" ? "normal" : null
     getInBoundsRange = range => range
-    applySheetFormatsAndValidation = () => { if (control.failFormat) throw new Error("simulated format failure") }
+    applySheetFormatsAndValidation = () => {}
   `)
 
   return {

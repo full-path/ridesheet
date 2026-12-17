@@ -52,11 +52,12 @@ const nkaddBusyMessage = "Another update to the trip sheets is in progress. Plea
 const nkaddMaxTextLength = 500
 
 /**
- * Most trips one bulk action may cover. Trips are moved one at a time, and
- * Apps Script stops any run after 6 minutes.
+ * Most trips one bulk action may cover. Trips are moved one at a time, which
+ * took about 18 seconds each when timed in December 2026, and Apps Script stops
+ * any run after 6 minutes.
  * @type {number}
  */
-const nkaddMaxBulkTrips = 50
+const nkaddMaxBulkTrips = 10
 
 // ---------------------------------------------------------------------------
 // onEdit triggers (wired up in on_edit_local.js)
@@ -238,7 +239,8 @@ function nkaddMoveToArchive(tripRow, results = {}) {
  *
  * `0` and `false` are copied as-is (core `createRow()` blanks them), and
  * formula-driven destination columns are left empty for their formulas to fill.
- * A trip whose ID is already on the destination sheet is refused.
+ * A trip whose ID is already on the destination sheet is refused, and so is one
+ * with information for a configured column the destination sheet has lost.
  * @param {GoogleAppsScript.Spreadsheet.Range} sourceRow - Full-row range to move.
  * @param {GoogleAppsScript.Spreadsheet.Sheet} destSheet - The destination sheet.
  * @param {Object} extraFields - Field values to merge in before writing.
@@ -262,6 +264,17 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
     throw nkaddUserError(
       `Trip ${trip["Trip ID"]} is already on the ${destSheet.getName()} sheet, so it wasn't moved. ` +
       "Ask NKADD to remove the duplicate."
+    )
+  }
+  // Columns the destination isn't meant to have are dropped on purpose; one it
+  // should have but doesn't would lose the trip's information.
+  const lostColumns = Object.keys(getConfiguredColumns()[destSheet.getName()] || {}).filter(name =>
+    !headerNames.includes(name) && data[name] !== undefined && !isBlankCell(data[name]))
+  if (lostColumns.length) {
+    throw nkaddUserError(
+      `The ${destSheet.getName()} sheet is missing ${lostColumns.map(name => `"${name}"`).join(", ")}, ` +
+      "so this trip wasn't moved, to avoid losing that information. " +
+      'Ask NKADD to run "NKADD Coordination → Set up coordination sheets".'
     )
   }
   const rowValues = headerNames.map((name, i) => {
@@ -297,8 +310,34 @@ function nkaddMoveRow(sourceRow, destSheet, extraFields) {
   // appendRow() doesn't carry formatting across. The move has already
   // succeeded, so a formatting failure is logged rather than reported.
   try {
-    nkaddTimeStep("Format new row", () => applySheetFormatsAndValidation(destSheet, newRowPosition))
+    nkaddTimeStep("Format new row", () => nkaddFormatNewRow(destSheet, newRowPosition))
   } catch(e) { logError(e) }
+}
+
+/**
+ * Gives a newly added row its number formats and dropdown rules in a few calls.
+ * Core `applySheetFormatsAndValidation()` goes column by column, which took
+ * about 8 seconds per trip.
+ *
+ * Number formats come from the column configuration. Dropdown rules are copied
+ * from the row above, without its colors or other styling, so this leaves the
+ * first row below the headers to the core function.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - The sheet with the new row.
+ * @param {number} rowPosition - The new row.
+ */
+function nkaddFormatNewRow(sheet, rowPosition) {
+  if (rowPosition <= 2) {
+    applySheetFormatsAndValidation(sheet, rowPosition)
+    return
+  }
+  const columns = getConfiguredColumns()[sheet.getName()] || {}
+  const headerNames = getSheetHeaderNames(sheet)
+  const row = sheet.getRange(rowPosition, 1, 1, headerNames.length)
+  const currentFormats = row.getNumberFormats()[0]
+  row.setFontWeight("normal")
+  row.setNumberFormats([headerNames.map((name, i) => (columns[name] || {}).numberFormat || currentFormats[i])])
+  sheet.getRange(rowPosition - 1, 1, 1, headerNames.length)
+    .copyTo(row, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false)
 }
 
 /**

@@ -44,7 +44,7 @@ test("busy lock: friendly message, nothing logged, nothing moved", () => {
 })
 
 test("formatting failure after a successful move still reports success", () => {
-  const t = load(); t.control.failFormat = true
+  const t = load(); t.claimed.failFormat = true
   assert.strictEqual(t.run(`nkaddClaimTrip_("T1", "OCPT")`).ok, true); assert.ok(t.errors.some(e => /format failure/.test(e)))
 })
 
@@ -93,4 +93,45 @@ test("edit trigger: setting Status to Claimed moves the trip", () => {
 test("bulk claim: one refused trip doesn't stop the rest", () => {
   const t = load(); const res = t.run(`nkaddRunForEach(["T1", "T2", "NOPE"], id => nkaddClaimTrip_(id, "OCPT"), "claimed")`)
   assert.strictEqual(res.ok, false); assert.match(res.message, /2 trips claimed; 1 trip could not be: NOPE/)
+})
+
+test("new row: formats come from the configuration, dropdown rules from the row above", () => {
+  const t = load()
+  t.run(`nkaddClaimTrip_("T1", "OCPT")`)
+  const formats = Object.fromEntries(t.claimed.data[0].map((name, i) => [name, t.claimed.rowFormats[3][i]]))
+  assert.deepStrictEqual([formats["Trip Date"], formats["Claim TS"], formats["Notes"]], ["M/d/yyyy", "M/d/yyyy h:mm am/pm", "General"])
+  assert.deepStrictEqual(t.claimed.copies, [[2, 3, "PASTE_DATA_VALIDATION"]])
+})
+
+test("new row: the first one on an empty sheet is formatted by the core function", () => {
+  const t = load()
+  t.run(`var formatted = []; applySheetFormatsAndValidation = (sheet, row) => formatted.push(sheet.getName() + row)`)
+  t.run(`nkaddReportResults_("C1", "OCPT", {"Trip Result": "Completed"})`)
+  assert.strictEqual(t.run(`formatted.join()`), "Trip Archive2")
+  assert.deepStrictEqual(t.archive.copies, [])
+})
+
+test("missing column: a move that would lose information is refused, naming the column", () => {
+  const dropColumn = (sheet, name) => {
+    const i = sheet.data[0].indexOf(name)
+    sheet.data.forEach(row => row.splice(i, 1))
+  }
+  const t = load()
+  dropColumn(t.claimed, "Agency Notes")
+  const refused = t.run(`nkaddClaimTrip_("T1", "OCPT", "gate code 4")`)
+  assert.strictEqual(refused.ok, false)
+  assert.match(refused.message, /Claimed Trips sheet is missing "Agency Notes".*Set up coordination sheets/)
+  assert.deepStrictEqual([ids(t.trips), ids(t.claimed)], [["T1", "T2"], ["C1"]])
+  // With nothing to lose, the missing column doesn't matter.
+  assert.strictEqual(t.run(`nkaddClaimTrip_("T1", "OCPT")`).ok, true)
+})
+
+test("missing column: an edit in the sheet says why the trip didn't move", () => {
+  const t = load()
+  t.trips.data[0].push("Earliest PU Time")
+  t.trips.data[1].push(new Date(1899, 11, 30, 9))
+  t.trips.data[2].push("")
+  editCell(t, "Trips", 2, "Status", "Claimed", "nkaddStatusEditTrigger")
+  assert.deepStrictEqual([ids(t.trips), ids(t.claimed)], [["T1", "T2"], ["C1"]])
+  assert.ok(t.toasts.some(m => /missing "Earliest PU Time"/.test(m)), t.toasts.join("; "))
 })
