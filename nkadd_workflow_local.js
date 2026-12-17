@@ -26,7 +26,7 @@
  *
  * Every transition is also reachable programmatically — `nkaddClaimTrip_()`,
  * `nkaddDeclineTrip_()`, `nkaddReturnTrip_()`, and `nkaddReportResults_()` are
- * what the partner-agency dialog in `nkadd_partner_ui.js` calls.
+ * what the partner-agency dialog in `nkadd_partner_ui_local.js` calls.
  *
  * Those four end in an underscore so `google.script.run` can't call them: the
  * browser must go through the `nkaddUi*` functions, which check that the user
@@ -39,7 +39,7 @@
  * failure and never leaves a trip on two sheets.
  *
  * Each action is recorded, with who took it, on the Trip Activity sheet
- * (nkadd_activity.js).
+ * (nkadd_activity_local.js).
  */
 
 /** @type {number} How long to wait for another update to finish before giving up, in ms. */

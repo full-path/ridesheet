@@ -13,7 +13,7 @@
  *    `"Status"` / `"Agency"` to Trip Archive.
  * 3. Creating the `"Claimed Trips"` sheet with the header row defined in
  *    `localColumns` (constants_local.js), and the `"Trip Activity"` sheet that
- *    records who did what (nkadd_activity.js).
+ *    records who did what (nkadd_activity_local.js).
  * 4. Rebuilding named ranges, developer metadata, and validation so the new
  *    columns behave like every other configured column.
  *

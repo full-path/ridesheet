@@ -51,8 +51,8 @@
  *        └─────────────────────────┘
  * ```
  *
- * See `nkadd_workflow.js` for the sheet-to-sheet moves and
- * `nkadd_partner_ui.js` / `nkadd_trip_board.html` for the partner-agency
+ * See `nkadd_workflow_local.js` for the sheet-to-sheet moves and
+ * `nkadd_partner_ui_local.js` / `nkadd_trip_board_local.html` for the partner-agency
  * trip board dialog.
  */
 
@@ -67,7 +67,7 @@
 /** @type {string} Sheet that holds trips an agency has claimed but not yet reported results for. */
 const nkaddClaimedSheetName = "Claimed Trips"
 
-/** @type {string} Sheet that records who did what to each trip. Filled in by nkadd_activity.js. */
+/** @type {string} Sheet that records who did what to each trip. Filled in by nkadd_activity_local.js. */
 const nkaddActivitySheetName = "Trip Activity"
 
 /**
@@ -75,7 +75,7 @@ const nkaddActivitySheetName = "Trip Activity"
  * on the trip board. Each cell is `email:agency`, e.g. `dispatch@ocpt.org:OCPT`.
  * Use several cells to give someone several agencies, and
  * `nkaddAllAgenciesValue` as the agency for NKADD staff. Added, seeded, and
- * protected by `setUpNkaddDemo()` (nkadd_setup.js).
+ * protected by `setUpNkaddDemo()` (nkadd_setup_local.js).
  * @type {string}
  */
 const nkaddUserAgencyHeaderName = "User:Agency"

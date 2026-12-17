@@ -14,13 +14,13 @@
 /**
  * Adds the NKADD Coordination menu:
  * - **Partner agency trip board** — the modal dialog partner agencies use to
- *   read, accept, decline, and copy trips (`nkadd_partner_ui.js`).
+ *   read, accept, decline, and copy trips (`nkadd_partner_ui_local.js`).
  * - **Offer selected trips to an agency** — NKADD's side of the workflow;
- *   sets Agency and moves Status to "Offered" (`nkadd_workflow.js`).
+ *   sets Agency and moves Status to "Offered" (`nkadd_workflow_local.js`).
  * - **Set up coordination sheets** — creates the Status/Agency columns, the
- *   Claimed Trips sheet, and the lookups they depend on (`nkadd_setup.js`).
+ *   Claimed Trips sheet, and the lookups they depend on (`nkadd_setup_local.js`).
  * - **Load ConOps 5.1 demo trips** — the split round trip from the ConOps,
- *   offered to OCPT and Proudworks (`nkadd_demo_data.js`).
+ *   offered to OCPT and Proudworks (`nkadd_demo_data_local.js`).
  */
 function buildLocalMenus() {
   const ui = SpreadsheetApp.getUi()

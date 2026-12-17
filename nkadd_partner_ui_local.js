@@ -4,7 +4,7 @@
  * The trip board is the interface a partner agency (Proudworks, in the ConOps
  * 5.1 demo) uses instead of reading the Trips sheet directly. It is opened with
  * `SpreadsheetApp.getUi().showModalDialog()` and rendered by
- * `nkadd_trip_board.html`. (The view and its server code cannot share a base
+ * `nkadd_trip_board_local.html`. (The view and its server code cannot share a base
  * name: Apps Script file names must be unique across file types.) It gives an
  * agency dispatcher:
  *
@@ -13,7 +13,7 @@
  *    each opening in a new browser tab.
  * 2. Accept and Decline buttons per trip, plus "Accept selected" and
  *    "Decline selected" for checked trips, which move trips between the
- *    Trips and Claimed Trips sheets via `nkadd_workflow.js`.
+ *    Trips and Claimed Trips sheets via `nkadd_workflow_local.js`.
  * 3. A copy panel that renders claimed trips in a configurable format (TSV,
  *    CSV, labeled block, or a custom `{Field}` template) for pasting into the
  *    agency's own scheduling system.
@@ -98,7 +98,7 @@ const nkaddDefaultUiSettings = {
  */
 function showPartnerTripBoard() {
   try {
-    const html = HtmlService.createHtmlOutputFromFile("nkadd_trip_board")
+    const html = HtmlService.createHtmlOutputFromFile("nkadd_trip_board_local")
       .setWidth(1000)
       .setHeight(680)
     SpreadsheetApp.getUi().showModalDialog(html, "Partner Agency Trip Board")
