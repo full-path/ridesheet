@@ -269,7 +269,8 @@ function nkaddTripSortKey(row) {
 
 /**
  * Formats a single cell value for display and for copying, choosing a date,
- * time, or date-and-time pattern based on the column name.
+ * time, or date-and-time pattern based on the column name. Est Appt Duration
+ * is rounded to whole minutes.
  * @param {string} fieldName - The column header name.
  * @param {*} value - The raw cell value.
  * @param {string} timeZone - IANA time zone for date formatting.
@@ -277,6 +278,8 @@ function nkaddTripSortKey(row) {
  */
 function nkaddFormatFieldValue(fieldName, value, timeZone) {
   if (value === undefined || isBlankCell(value)) return ""
+  // Shown in whole minutes, as the sheet's number format shows it; the cell keeps any fraction.
+  if (fieldName === "Est Appt Duration" && typeof value === "number") return Math.round(value).toString()
   if (isValidDate(value)) {
     if (/\bdate\b/i.test(fieldName)) return formatDate(value, timeZone, "M/d/yyyy")
     if (/\btime\b/i.test(fieldName)) return formatDate(value, timeZone, "h:mm a")

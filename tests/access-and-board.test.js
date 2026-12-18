@@ -92,3 +92,9 @@ test("board: cards carry the appointment length in whole minutes, blank when the
   const minutes = value => t.run(`nkaddBuildTripCards([{"Trip ID": "T1", "Est Appt Duration": ${value}}], [])[0].apptMinutes`)
   assert.deepStrictEqual(["45", "22.5", '""', "undefined", '"unknown"'].map(minutes), [45, 23, "", "", ""])
 })
+
+test("copy panel: the appointment length is copied in whole minutes", () => {
+  const t = load()
+  const copied = value => t.run(`nkaddBuildTripCards([{"Trip ID": "T1", "Est Appt Duration": ${value}}], ["Est Appt Duration"])[0].fields["Est Appt Duration"]`)
+  assert.deepStrictEqual(["22.5", "44.4", "45", "0", '""'].map(copied), ["23", "44", "45", "0", ""])
+})
